@@ -1,0 +1,1137 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1, maximum-scale=1"
+  /><title>حکم | میز زمرد</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      margin: 0;
+      background: #04151b;
+      color: #fff8e4;
+      font:
+        15px Tahoma,
+        sans-serif;
+      text-align: center;
+    }
+    main {
+      height: 100vh;
+      height: 100dvh;
+      max-width: 600px;
+      margin: auto;
+      position: relative;
+      overflow: hidden;
+      background: radial-gradient(
+        ellipse at 50% 40%,
+        #117361,
+        #064438 48%,
+        #042329 75%,
+        #03141b
+      );
+    }
+    main:before {
+      content: "";
+      position: absolute;
+      inset: 13% 5% 24%;
+      border-radius: 48%;
+      border: 1px solid #eec67065;
+      box-shadow:
+        0 0 0 5px #00262345,
+        0 0 0 6px #d8ad6238,
+        inset 0 0 60px #001f2088;
+      background: repeating-linear-gradient(
+        45deg,
+        #ffffff03 0 1px,
+        transparent 1px 4px
+      );
+    }
+    header,
+    footer,
+    #info {
+      position: absolute;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-around;
+    }
+    header {
+      height: 8%;
+      background: #03171cd9;
+      border-bottom: 1px solid #ebca7a44;
+    }
+    b,
+    #chatBtn[disabled] { opacity: 0.35; filter: grayscale(1); }
+    strong {
+      color: #ffda87;
+    }
+    strong {
+      font-size: 21px;
+    }
+    #info {
+      top: 8%;
+      height: 6%;
+      font-size: 13px;
+      color: #aaddcf;
+    }
+    .trump-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 14px;
+      border-radius: 999px;
+      background: rgba(255, 250, 238, 0.96);
+      color: #163029;
+      font-size: 15px;
+      font-weight: 800;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4);
+      border: 1px solid rgba(201, 163, 94, 0.55);
+    }
+    .trump-badge b {
+      font-size: 28px;
+      line-height: 1;
+    }
+    .trump-badge.red b {
+      color: #d91f26;
+    }
+    .trump-badge.blk b {
+      color: #111827;
+    }
+    .card.joker {
+      padding: 0;
+      overflow: hidden;
+      background: #fdf6e3;
+    }
+    .card.joker.jr {
+      border: 2px solid #b91c1c;
+    }
+    .card.joker.jb {
+      border: 2px solid #0f2a24;
+    }
+    .card .joker-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: inherit;
+    }
+    .card .joker-tag {
+      position: absolute;
+      top: 3px;
+      right: 3px;
+      font-size: 9px;
+      font-weight: 800;
+      padding: 1px 4px;
+      border-radius: 5px;
+      background: rgba(255, 250, 238, 0.92);
+      z-index: 2;
+      line-height: 1.1;
+    }
+    .card.joker.jr .joker-tag { color: #b91c1c; }
+    .card.joker.jb .joker-tag { color: #0f172a; }
+    .mode-row {
+      display: flex;
+      gap: 6px;
+      justify-content: center;
+      margin: 8px 0;
+    }
+    .mode-row button {
+      font-size: 13px;
+      padding: 7px 10px;
+    }
+    .chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      justify-content: center;
+      margin: 8px 0;
+    }
+    .chips button {
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+    .trump-badge.none {
+      background: rgba(255, 255, 255, 0.12);
+      color: #aaddcf;
+      box-shadow: none;
+    }
+    footer {
+      bottom: 0;
+      height: 6%;
+      color: #b2d3ca;
+      font-size: 13px;
+    }
+    button {
+      background: #133437;
+      color: white;
+      border: 1px solid #aad7cb50;
+      padding: 9px 15px;
+      border-radius: 14px;
+      font: inherit;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    button:active {
+      filter: brightness(1.4);
+    }
+    .gold {
+      background: linear-gradient(#ffe9a9, #dfaa50);
+      color: #261b09;
+      font-weight: bold;
+      box-shadow: 0 3px 14px #0004;
+    }
+    button:disabled {
+      opacity: 0.4;
+    }
+    header button,
+    footer button {
+      padding: 4px 10px;
+    }
+    #table {
+      position: absolute;
+      inset: 13% 0 37%;
+      direction: ltr;
+    }
+    .seat,
+    .pile,
+    #center,
+    .fly {
+      position: absolute;
+      transform: translate(-50%, -50%);
+    }
+    .seat {
+      direction: rtl;
+      white-space: nowrap;
+      font-size: 13px;
+    }
+    .tag {
+      background: #05252b;
+      border: 1px solid #609489;
+      border-radius: 18px;
+      padding: 6px 9px;
+      display: inline-block;
+    }
+    .on {
+      border-color: #ffda87;
+      color: #ffe4a4;
+      box-shadow: 0 0 15px #ffc14f80;
+    }
+    .mini {
+      height: 39px;
+      position: relative;
+      margin-bottom: 4px;
+    }
+    .back {
+      width: 27px;
+      height: 39px;
+      border-radius: 4px;
+      background: repeating-linear-gradient(
+        45deg,
+        #254888 0 3px,
+        #142e59 3px 6px
+      );
+      border: 2px solid ivory;
+      box-shadow:
+        inset 0 0 0 1px #dbb56d,
+        0 2px 4px #0006;
+      position: absolute;
+      left: 50%;
+      margin-left: -13px;
+    }
+    .mini i {
+      transform-origin: 50% 110px;
+    }
+    #center {
+      left: 50%;
+      top: 52%;
+      font-size: 44px;
+      color: #ffdf8b55;
+    }
+    #actions {
+      position: absolute;
+      bottom: 23%;
+      width: 100%;
+      height: 14%;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 7px;
+      text-shadow: 0 2px 4px #0008;
+    }
+    #actions div {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    #hand {
+      position: absolute;
+      bottom: 7%;
+      width: 100%;
+      height: 15%;
+      direction: ltr;
+    }
+    .card {
+      display: block;
+      position: absolute;
+      aspect-ratio: 0.69;
+      height: min(14vh, 24vw);
+      border-radius: 8%;
+      background: linear-gradient(120deg, #fff, #f8f4e7 75%, #ded8c6);
+      color: #142236;
+      border: 1px solid #ada994;
+      box-shadow: -2px 3px 6px #0005;
+      font: bold min(4.3vw, 2.6vh)/1 Georgia;
+      padding: 0;
+      transition: transform 0.19s;
+      direction: ltr;
+    }
+    .card span {
+      position: absolute;
+      left: 4%;
+      top: 4%;
+      letter-spacing: -0.07em;
+    }
+    .card em {
+      font: normal 2.55em Georgia;
+      position: absolute;
+      right: 8%;
+      bottom: 8%;
+    }
+    .red {
+      color: #c52440;
+    }
+    .picked {
+      outline: 3px solid #ffcf5b;
+    }
+    .dim {
+      filter: brightness(0.58);
+    }
+    .pile .card {
+      position: relative;
+      height: min(12vh, 19vw);
+      font-size: min(3.9vw, 2.2vh);
+      animation: play 0.2s;
+    }
+    .pile .card em {
+      font-size: 2.2em;
+    }
+    @keyframes play {
+      from {
+        opacity: 0.2;
+        transform: translateY(16px) scale(0.8);
+      }
+    }
+    dialog {
+      background: linear-gradient(165deg, rgba(16, 68, 59, 0.97), rgba(5, 28, 26, 0.99));
+      color: #fbf7ec;
+      border: 1.5px solid rgba(235, 198, 120, 0.65);
+      border-radius: 26px;
+      width: min(91%, 372px);
+      line-height: 1.8;
+      padding: 24px 20px;
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 240, 200, 0.18);
+    }
+    .ver-pill {
+      display: inline-block;
+      padding: 2px 10px;
+      border-radius: 999px;
+      background: rgba(255, 220, 140, 0.12);
+      border: 1px solid rgba(255, 220, 140, 0.28);
+      color: #f3d58d;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+      margin: 4px 0 12px;
+    }
+    .menu-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 9px;
+      margin: 9px 0;
+    }
+    .menu-grid button, .btn-full {
+      width: 100%;
+      margin: 0 !important;
+      padding: 11px 12px;
+      border-radius: 14px;
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .btn-full {
+      margin: 8px 0 0 !important;
+    }
+    .btn-subtle {
+      background: rgba(255, 255, 255, 0.06) !important;
+      border: 1px solid rgba(255, 255, 255, 0.16) !important;
+      color: #cde3dc !important;
+    }
+    .btn-danger {
+      background: rgba(185, 28, 28, 0.18) !important;
+      border: 1px solid rgba(248, 113, 113, 0.35) !important;
+      color: #fecaca !important;
+    }
+    .seg {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      background: rgba(0, 0, 0, 0.25);
+      padding: 4px;
+      border-radius: 14px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      margin: 10px 0 12px;
+    }
+    .seg button {
+      margin: 0 !important;
+      padding: 8px 6px;
+      font-size: 13px;
+      border-radius: 10px;
+      border: none;
+    }
+    .seg button:not(.gold) {
+      background: transparent;
+      color: #b7d7cd;
+    }
+    .hdr-icon {
+      padding: 5px 9px !important;
+      font-size: 17px !important;
+      border-radius: 11px !important;
+    }
+    dialog::backdrop {
+      background: #001015c9;
+      backdrop-filter: blur(5px);
+    }
+    h1 {
+      color: #ffdf94;
+      margin: 0;
+    }
+    dialog p {
+      font-size: 14px;
+    }
+    dialog button {
+      margin: 4px;
+    }
+    .logo {
+      font: 64px Georgia;
+      color: #ffdb8e;
+      text-shadow: 0 4px 16px #eeb65955;
+    }
+    @media (max-height: 620px) {
+      button {
+        padding: 5px 10px;
+      }
+      #actions {
+        font-size: 13px;
+      }
+      .mini {
+        transform: scale(0.75);
+        margin-bottom: 0;
+      }
+    }</style
+  ><style>
+    #table {
+      background: radial-gradient(
+        circle at 50% 52%,
+        #94f5c514,
+        transparent 53%
+      );
+    }
+    .card span {
+      font-family: Georgia, serif;
+    }
+    .mini i {
+      box-shadow:
+        0 2px 4px #0006,
+        inset 0 0 0 1px #e9c976;
+    }
+    .tag {
+      box-shadow: 0 4px 10px #001a1c66;
+    }
+    .tag.on {
+      box-shadow: 0 0 15px #ffc14f80;
+    }
+    #actions div button {
+      min-width: 46px;
+    }
+    #hand .card {
+      height: min(14vh, 24vw);
+      font-size: min(4.3vw, 2.6vh);
+    }
+    #hand.wide .card span {
+      font-size: 0.83em;
+    }
+    #hand .card:active {
+      outline: 2px solid gold;
+    }
+    #actions button.suit {
+      font: 25px Georgia;
+      padding: 4px 12px;
+    }
+    #actions button.suit.red {
+      color: #b21a35;
+    }
+    #center .mini:after {
+      content: "زمین";
+      font:
+        13px Tahoma,
+        sans-serif;
+      position: absolute;
+      left: 50%;
+      top: 46px;
+      color: #c2eadd;
+      transform: translateX(-50%);
+    }
+    .fly {
+      z-index: 6;
+      pointer-events: none;
+    }
+    #hand .card em {
+      font-size: 2.2em;
+    }
+    #hand .card span {
+      line-height: 1.1;
+    }
+    .court {
+      position: absolute;
+      right: 3%;
+      top: 6%;
+      width: 72%;
+      height: 88%;
+      border: 1px solid #253664;
+      border-radius: 2px;
+      pointer-events: none;
+    }
+    #ead {
+      position: absolute;
+      bottom: 6.2%;
+      left: 7px;
+      color: #a6c8be;
+      font: 10px Georgia;
+      letter-spacing: 1px;
+      pointer-events: none;
+    }
+    #score {
+      background: none;
+      border: 0;
+      padding: 6px 2px;
+    }
+    #score:after {
+      content: " ▤";
+      color: #ffda87;
+    }
+    .ledger {
+      max-height: 43vh;
+      overflow: auto;
+      margin: 10px 0;
+      border: 1px solid #ffffff30;
+      border-radius: 12px;
+    }
+    .ledger table {
+      width: 100%;
+      border-spacing: 0;
+      table-layout: fixed;
+      font-size: 14px;
+      line-height: 1.65;
+    }
+    .ledger th,
+    .ledger td {
+      padding: 7px 1px;
+      border: 1px solid #ffffff16;
+    }
+    .ledger small {
+      display: block;
+      color: #b9dacf;
+      font-size: 12px;
+    }
+    .ledger th {
+      position: sticky;
+      top: 0;
+      background: #0b302f;
+      color: #ffda87;
+    }
+    .ledger tfoot th {
+      top: auto;
+      bottom: 0;
+      background: #1b4942;
+    }
+    .ledger tbody tr:first-child {
+      background: #ffffff0b;
+    }
+    #chatBtn {
+      position: absolute;
+      left: 6px;
+      top: 15%;
+      padding: 5px 9px;
+      z-index: 3;
+    }
+    #notice {
+      position: absolute;
+      top: 25%;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #05252bea;
+      border-radius: 14px;
+      padding: 7px 10px;
+      max-width: 90%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      z-index: 5;
+      pointer-events: none;
+    }
+    #notice:empty {
+      display: none;
+    }
+    #modal input {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      background: #051e24;
+      color: ivory;
+      border: 1px solid #608d86;
+      border-radius: 12px;
+      padding: 12px;
+      font-size: 16px;
+      margin: 8px auto;
+      text-align: center;
+    }
+    #log {
+      overflow: auto;
+      max-height: 24vh;
+      text-align: right;
+      overflow-wrap: anywhere;
+    }
+    #log p {
+      margin: 4px 0;
+      padding: 4px 8px;
+      background: #ffffff0c;
+      border-radius: 9px;
+    }
+    .quick button {
+      padding: 5px 8px;
+      font-size: 13px;
+      margin: 3px;
+    }
+    .tag {
+      max-width: 23vw;
+      text-overflow: ellipsis;
+      overflow: hidden;
+      vertical-align: middle;
+    }
+    #table {
+      pointer-events: none;
+    }
+    #actions {
+      z-index: 1;
+      pointer-events: none;
+    }
+    #actions button {
+      pointer-events: auto;
+    }
+  </style>
+  <style>
+    .tag.hakem::before { content: "♛ "; color: #ffcf5c; }
+    .suit-row { display: flex; gap: 10px; justify-content: center; margin-top: 6px; }
+    .suit-btn {
+      font-size: 28px !important;
+      padding: 6px 16px !important;
+      background: rgba(255, 250, 238, 0.96) !important;
+      border: 1.5px solid #c9a35e !important;
+      color: #111827 !important;
+      border-radius: 14px !important;
+    }
+    .suit-btn.red { color: #d91f26 !important; }
+    .ace-card {
+      position: absolute;
+      left: 50%;
+      top: 52%;
+      transform: translate(-50%, -50%) scale(1.12);
+      z-index: 2;
+      box-shadow: 0 0 28px rgba(255, 218, 135, 0.75) !important;
+    }
+    .hakem-banner {
+      background: rgba(4, 24, 27, 0.9);
+      border: 1px solid rgba(255, 218, 135, 0.55);
+      border-radius: 14px;
+      padding: 6px 14px;
+      color: #ffe49c;
+      font-weight: 700;
+      display: inline-block;
+    }
+</style>
+  <main>
+    <header>
+      <strong>♛ حکم</strong>
+      <button
+        id="score"
+        aria-label="جدول دست‌ها"
+        onclick="
+          popup(
+            '<h2>جدول دست‌ها</h2>' +
+              ledger() +
+              btn('بازگشت', 'resume()', true),
+          )
+        "
+      ></button>
+      <button class="hdr-icon" aria-label="منو و تنظیمات" onclick="menu()">☰</button>
+    </header>
+    <div id="info"></div>
+    <section id="table"></section>
+    <div id="actions"></div>
+    <div id="hand"></div>
+    <footer>
+      <span id="mine"></span>
+      <button
+        onclick="
+          reverse = !reverse;
+          drawHand();
+        "
+      >
+        ⇄ چیدمان
+      </button>
+      <span id="points"></span>
+    </footer>
+    <span id="ead">EAD · Hokm V1.0</span>
+    <button hidden id="chatBtn" onclick="chat()">💬</button>
+    <div id="notice" role="status"></div>
+  </main>
+  <dialog id="modal"></dialog>
+  <script>
+    const $ = (id) => document.getElementById(id),
+      n = (x) => String(x).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]),
+      names = ["شما", "آراد", "رها · یار", "نیما"],
+      suits = "♠♥♣♦",
+      ranks = "2 3 4 5 6 7 8 9 10 J Q K A".split(" "),
+      s = (c) => Math.floor(c / 13),
+      r = (c) => c % 13,
+      coords = [
+        [50, 94],
+        [88, 48],
+        [50, 11],
+        [12, 48],
+        [50, 52],
+      ],
+      pos = ([x, y]) => `left:${x}%;top:${y}%`,
+      btn = (t, f, g = false) =>
+        `<button class="${g ? "gold" : ""}" onclick="${f}">${t}</button>`;
+
+    let hands = [[], [], [], []],
+      deck = [],
+      hakem = 0,
+      turn = 0,
+      stage = "home",
+      trump = -1,
+      trick = [],
+      tricks = [0, 0],
+      rounds = [0, 0],
+      hakemDraw = [],
+      hakemWinner = -1,
+      reverse = false,
+      fast = (() => {
+        try { return localStorage.getItem("hokm_fast") === "1"; } catch { return false; }
+      })(),
+      customTarget = (() => {
+        try {
+          const v = Number(localStorage.getItem("hokm_target"));
+          return Number.isFinite(v) && v >= 1 && v <= 21 ? v : 7;
+        } catch { return 7; }
+      })(),
+      timer = null,
+      round = 0,
+      msg = "",
+      records = [],
+      over = false,
+      report = "";
+
+    const targetRounds = () => customTarget || 7;
+
+    function later(f, t) {
+      clearTimeout(timer);
+      timer = setTimeout(function wait() {
+        if ($("modal").open) timer = setTimeout(wait, 150);
+        else f();
+      }, t);
+    }
+    function popup(html) {
+      $("modal").innerHTML = html;
+      if (!$("modal").open) $("modal").showModal();
+    }
+    function ask(text, yesCode, noCode = "menu()") {
+      popup(
+        `<div class="logo">♛</div><p style="font-size:16px;margin:10px 0 14px">${text}</p>` +
+          `<div class="menu-grid">` +
+          `<button class="gold" onclick="${yesCode}">تأیید</button>` +
+          `<button class="btn-subtle" onclick="${noCode}">انصراف</button>` +
+          `</div>`,
+      );
+    }
+    function goHome() {
+      clearTimeout(timer);
+      if (typeof forceLeave === "function" && session) return forceLeave();
+      if (window.hostInfo && window.EADAndroid?.stopHost) {
+        try { EADAndroid.stopHost(); } catch {}
+      }
+      stage = "home";
+      if (typeof updateChatBtn === "function") updateChatBtn();
+      home();
+    }
+    function saveTarget(val, inMenu = false) {
+      const num = Number(String(val).replace(/[۰-۹]/g, (c) => "۰۱۲۳۴۵۶۷۸۹".indexOf(c)));
+      if (!Number.isFinite(num) || num < 1 || num > 21) {
+        toast("تعداد دست باید بین ۱ تا ۲۱ باشد");
+        return;
+      }
+      customTarget = Math.round(num);
+      try { localStorage.setItem("hokm_target", String(customTarget)); } catch {}
+      toast("تعداد دست برای برد: " + n(customTarget));
+      if (inMenu) menu();
+    }
+    function menu() {
+      if (session) return roomMenu();
+      if (stage === "home") return home();
+      const cur = targetRounds();
+      const presets = [3, 5, 7, 10, 12];
+      popup(
+        `<div class="logo">♛</div>` +
+          `<h2>میز زمرد • حکم</h2>` +
+          `<p style="color:#b7d7cd;font-size:12px;margin:2px 0 10px">تا ${n(cur)} دست · حاکم: ${names[hakem]}</p>` +
+          `<button class="gold btn-full" onclick="resume()">ادامه بازی</button>` +
+          `<hr style="border-color:rgba(255,255,255,0.12);margin:12px 0 8px">` +
+          `<p style="color:#b7d7cd;font-size:13px;margin:0 0 4px">تعداد دست برای برد</p>` +
+          `<div class="chips">${presets.map((p) => btn(n(p) + " دست", `saveTarget(${p},true)`, cur === p)).join("")}</div>` +
+          `<p style="color:#b7d7cd;font-size:13px;margin:8px 0 4px">سرعت پخش کارت</p>` +
+          `<div class="seg">` +
+          `<button class="${!fast ? "gold" : ""}" onclick="fast=false;try{localStorage.setItem('hokm_fast','0')}catch{};menu()">عادی (۶ ثانیه)</button>` +
+          `<button class="${fast ? "gold" : ""}" onclick="fast=true;try{localStorage.setItem('hokm_fast','1')}catch{};menu()">سریع (۳.۵ ثانیه)</button>` +
+          `</div>` +
+          `<div class="menu-grid" style="margin-top:10px">` +
+          `<button onclick="ask('امتیازها پاک شوند و بازی تازه شروع شود؟','start()')">بازی تازه</button>` +
+          `<button class="btn-subtle" onclick="ask('از این دست خارج شوید و به صفحهٔ اصلی بروید؟','goHome()')">صفحهٔ اصلی</button>` +
+          `</div>`,
+      );
+    }
+    function resume() {
+      if (session && (!snapshot || ["lobby", "end"].includes(snapshot.stage)))
+        return roomMenu();
+      if ($("modal").open) $("modal").close();
+      if (stage == "end") result();
+    }
+    function buildDeck() {
+      const d = Array.from({ length: 52 }, (_, i) => i);
+      for (let i = 51; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [d[i], d[j]] = [d[j], d[i]];
+      }
+      return d;
+    }
+    function start() {
+      clearTimeout(timer);
+      if ($("modal").open) $("modal").close();
+      rounds = [0, 0];
+      records.length = 0;
+      round = 0;
+      over = false;
+      drawForHakem();
+    }
+    // Step 1: Host (seat 0) deals ONE face-up card at a time starting from the player on their RIGHT (seat 1 -> 2 -> 3 -> 0) until an Ace appears!
+    function drawForHakem() {
+      stage = "hakem";
+      hands = [[], [], [], []];
+      trick = [];
+      tricks = [0, 0];
+      trump = -1;
+      hakemDraw = [];
+      hakemWinner = -1;
+      deck = buildDeck();
+      let idx = 1; // right of host (seat 0)
+      msg = "انتخاب حاکم • پخش تک‌به‌تک از سمت راست میزبان تا آس…";
+      draw();
+      function step() {
+        const c = deck.pop();
+        const seat = idx % 4;
+        hakemDraw.push({ p: seat, c });
+        if (hakemDraw.length > 4) hakemDraw.shift();
+        turn = seat;
+        if (r(c) === 12) {
+          hakem = seat;
+          hakemWinner = seat;
+          msg = `♛ حاکم مشخص شد: ${names[hakem]} (آس ${suits[s(c)]})`;
+          draw();
+          later(() => {
+            hakemDraw = [];
+            dealRound();
+          }, 1900);
+          return;
+        }
+        msg = `قرعه حاکم: ${names[seat]} · ${ranks[r(c)]}${suits[s(c)]}`;
+        draw();
+        idx++;
+        later(step, fast ? 260 : 420);
+      }
+      later(step, 350);
+    }
+    function dealRound() {
+      round++;
+      stage = "deal5";
+      hands = [[], [], [], []];
+      trick = [];
+      tricks = [0, 0];
+      trump = -1;
+      deck = buildDeck();
+      msg = `حاکم: ${names[hakem]} • پخش ۵ کارت اول…`;
+      draw();
+      let dealt = 0;
+      function give5() {
+        if (dealt === 20) {
+          stage = "trump";
+          turn = hakem;
+          if (hakem === 0) {
+            msg = "۵ کارت خود را ببینید و حکم را انتخاب کنید";
+            draw();
+          } else {
+            msg = `${names[hakem]} در حال انتخاب حکم…`;
+            draw();
+            later(() => pickTrump(botChooseTrump(hands[hakem])), 850);
+          }
+          return;
+        }
+        const p = (hakem + Math.floor(dealt / 5)) % 4;
+        hands[p].push(deck.pop());
+        dealt++;
+        draw();
+        later(give5, Math.round((fast ? 1200 : 2100) / 20));
+      }
+      give5();
+    }
+    function botChooseTrump(h) {
+      let bestK = 0, bestScore = -1;
+      for (let k = 0; k < 4; k++) {
+        const cards = h.filter((c) => s(c) === k);
+        const sc = cards.length * 10 + cards.reduce((a, c) => a + r(c), 0);
+        if (sc > bestScore) { bestScore = sc; bestK = k; }
+      }
+      return bestK;
+    }
+    function pickTrump(k) {
+      if (stage !== "trump") return;
+      if (session) return sendMove("trump", { k });
+      trump = k;
+      stage = "deal8";
+      msg = `حکم ${suits[trump]} انتخاب شد • پخش بقیه کارت‌ها…`;
+      draw();
+      let dealt = 0;
+      function give8() {
+        if (dealt === 32) {
+          stage = "play";
+          turn = hakem;
+          playTurn();
+          return;
+        }
+        const p = (hakem + Math.floor(dealt / 4)) % 4;
+        hands[p].push(deck.pop());
+        dealt++;
+        draw();
+        later(give8, Math.round((fast ? 2300 : 3900) / 32));
+      }
+      give8();
+    }
+    function legal() {
+      const h = hands[turn];
+      if (!trick.length) return h;
+      const lead = s(trick[0].c);
+      const a = h.filter((c) => s(c) === lead);
+      return a.length ? a : h;
+    }
+    function strength(c) {
+      const lead = trick.length ? s(trick[0].c) : -1;
+      return r(c) + (s(c) === trump ? 30 : s(c) === lead ? 15 : 0);
+    }
+    function best() {
+      return trick.reduce((a, b) => (strength(a.c) > strength(b.c) ? a : b));
+    }
+    function bot() {
+      const a = legal().slice().sort((x, y) => r(x) - r(y));
+      if (!trick.length) {
+        return (
+          a.find((c) => r(c) === 12 && s(c) !== trump) ??
+          a.find((c) => s(c) !== trump) ??
+          a[0]
+        );
+      }
+      const w = best();
+      const wins = a.filter((c) => strength(c) > strength(w.c));
+      if (w.p % 2 === turn % 2) return a[0];
+      if (wins.length) return trick.length === 3 ? wins[0] : wins.at(-1);
+      return a[0];
+    }
+    function playTurn() {
+      msg = turn
+        ? "نوبت " + names[turn]
+        : "نوبت شما" + (trick.length ? " · خال " + suits[s(trick[0].c)] : " · یک کارت بازی کنید");
+      draw();
+      if (turn) later(() => play(bot()), 580);
+    }
+    function play(c) {
+      if (stage !== "play" || !legal().includes(c)) return;
+      if (session) return sendMove("play", { c });
+      if (
+        trick.length &&
+        s(trick[0].c) !== trump &&
+        s(c) === trump &&
+        strength(c) > strength(best().c)
+      )
+        buzz();
+      hands[turn].splice(hands[turn].indexOf(c), 1);
+      trick.push({ c, p: turn });
+      if (trick.length < 4) {
+        turn = (turn + 1) % 4;
+        playTurn();
+        return;
+      }
+      stage = "collect";
+      turn = best().p;
+      tricks[turn % 2]++;
+      msg = names[turn] + " این دور را برد!";
+      draw();
+      later(() => {
+        if (tricks[0] >= 7 || tricks[1] >= 7) {
+          finish();
+          return;
+        }
+        trick = [];
+        stage = "play";
+        playTurn();
+      }, 1050);
+    }
+    function ledger() {
+      return `<div class="ledger"><table><thead><tr><th>دست و حاکم</th><th>نتیجه</th><th>ما</th><th>حریف</th></tr></thead><tbody>${records.join("") || '<tr><td colspan="4">هنوز دستی تمام نشده</td></tr>'}</tbody><tfoot><tr><th colspan="2">مجموع</th><th>${n(rounds[0])}</th><th>${n(rounds[1])}</th></tr></tfoot></table></div>`;
+    }
+    function finish() {
+      stage = "end";
+      const wt = tricks[0] >= 7 ? 0 : 1;
+      const loserTricks = tricks[1 - wt];
+      const ht = hakem % 2;
+      let pts = 1, note = `${n(tricks[0])}-${n(tricks[1])}`;
+      if (loserTricks === 0) {
+        if (wt !== ht) { pts = 3; note = "حاکم‌کت (+۳)"; }
+        else { pts = 2; note = "کُت (+۲)"; }
+      }
+      rounds[wt] += pts;
+      records.unshift(
+        `<tr><td><small>دست ${n(round)}</small>${names[hakem]}</td><td><b>${note}</b></td><td>${wt === 0 ? "+" + n(pts) : "۰"}</td><td>${wt === 1 ? "+" + n(pts) : "۰"}</td></tr>`,
+      );
+      if (wt !== ht) hakem = (hakem + 1) % 4;
+      over = rounds[0] >= targetRounds() || rounds[1] >= targetRounds();
+      report =
+        `<div class="logo">${wt === 0 ? "🏆" : "♛"}</div>` +
+        `<h1>${over ? (rounds[0] >= targetRounds() ? "پیروز مسابقه شدید!" : "حریف برنده شد") : (wt === 0 ? "این دست را بردید!" : "حریف این دست را برد")}</h1>` +
+        `<p style="color:#ffdf94">${note}</p>` +
+        ledger();
+      draw();
+      result();
+    }
+    function result() {
+      popup(
+        report +
+          `<button class="gold btn-full" onclick="${over ? "start()" : "dealRound()"}">${over ? "بازی تازه" : "دست بعدی"}</button>`,
+      );
+    }
+    // Vectorized Playing Cards 1.0, Chris Aguilar, LGPL 3.0. Cropped WebP; sources and licenses in court/.
+    const portraits = Object.fromEntries(
+      ["J", "Q", "K"].flatMap((rank) =>
+        [..."SHCD"].map((suit) => [rank + suit, `court/${rank + suit}.webp`]),
+      ),
+    );
+    function face(c, extra = "", style = "", click = "") {
+      const portrait = portraits[ranks[r(c)] + "SHCD"[s(c)]];
+      return `<button class="card ${s(c) % 2 ? "red" : ""} ${extra}" style="${style}" ${click}><span>${ranks[r(c)]}<br>${suits[s(c)]}</span>${portrait ? `<img class="court" alt="" src="${portrait}">` : `<em>${suits[s(c)]}</em>`}</button>`;
+    }
+    function drawHand() {
+      const a = hands[0].slice();
+      if (stage === "play" || stage === "collect" || stage === "end" || stage === "trump") {
+        const sSuit = (c) => (trump >= 0 && s(c) === trump ? -1 : s(c));
+        a.sort((x, y) => (sSuit(x) - sSuit(y) || r(y) - r(x)) * (reverse ? -1 : 1));
+      }
+      const box = $("hand"),
+        w = box.clientWidth || innerWidth,
+        card = Math.min(innerHeight * 0.14, innerWidth * 0.24) * 0.69,
+        step = Math.min(card * 0.72, (w - card - 24) / Math.max(1, a.length - 1));
+      box.className = a.length > 12 ? "wide" : "";
+      box.innerHTML = a
+        .map((c, i) => {
+          const d = i - (a.length - 1) / 2,
+            u = d / Math.max(1, (a.length - 1) / 2),
+            dim = stage === "play" && turn === 0 && !legal().includes(c);
+          return face(
+            c,
+            dim ? "dim" : "",
+            `left:50%;top:0;transform:translateX(-50%) translate(${d * step}px,${u * u * 18}px) rotate(${u * 9}deg)`,
+            `onclick="play(${c})"`,
+          );
+        })
+        .join("");
+    }
+    function fan(count) {
+      return `<div class=mini>${Array.from({ length: count }, (_, i) => `<i class=back style="transform:rotate(${(i - (count - 1) / 2) * 2.4}deg)"></i>`).join("")}</div>`;
+    }
+    function draw() {
+      $("score").textContent = `ما ${n(rounds[0])} ｜ حریف ${n(rounds[1])}`;
+      $("info").innerHTML =
+        `<span>دست ${n(round)}</span><b>حاکم: ${names[hakem]}</b>${trump < 0 ? '<span class="trump-badge none">حکم —</span>' : `<span class="trump-badge ${trump === 1 || trump === 3 ? "red" : "blk"}">حکم <b>${suits[trump]}</b></span>`}`;
+      $("mine").textContent = `${names[0]} · ${n(hands[0].length)} کارت`;
+      $("points").textContent = `دور: ما ${n(tricks[0])} / آن‌ها ${n(tricks[1])}`;
+      const showCards = stage === "hakem" ? hakemDraw : trick;
+      $("table").innerHTML =
+        `<div id=center>${showCards.length ? "" : "♛"}</div>` +
+        hands
+          .map((h, i) =>
+            i
+              ? `<div class=seat style="${pos(coords[i])}">${fan(h.length)}<span class="tag ${turn === i ? "on" : ""} ${stage !== "hakem" && hakem === i ? "hakem" : ""}">${names[i]} · ${n(h.length)}</span></div>`
+              : "",
+          )
+          .join("") +
+        showCards
+          .map(({ c, p }) =>
+            `<div class=pile style="${pos(
+              [
+                [50, 77],
+                [64, 51],
+                [50, 32],
+                [36, 51],
+              ][p],
+            )};rotate:${[4, 8, -5, -8][p]}deg">${face(c, stage === "hakem" && r(c) === 12 ? "ace-card" : "")}</div>`,
+          )
+          .join("");
+      let ui = msg;
+      if (stage === "hakem" && hakemWinner >= 0) {
+        ui = `<span class="hakem-banner">${msg}</span>`;
+      } else if (stage === "trump" && turn === 0) {
+        ui =
+          `حکم را انتخاب کنید:<div class="suit-row">` +
+          [0, 1, 2, 3]
+            .map(
+              (k) =>
+                `<button class="suit-btn ${k === 1 || k === 3 ? "red" : ""}" onclick="pickTrump(${k})">${suits[k]}</button>`,
+            )
+            .join("") +
+          `</div>`;
+      }
+      $("actions").innerHTML = ui;
+      drawHand();
+    }
+    onresize = () => {
+      if (hands) drawHand();
+    };
+    $("modal").oncancel = (e) => {
+      e.preventDefault();
+      if (stage !== "home") resume();
+      else menu();
+    };
+  </script>
+  <script src="online.js"></script>
+</html>

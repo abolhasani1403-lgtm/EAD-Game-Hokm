@@ -1,0 +1,8 @@
+services:
+  - type: web
+    name: ead-hokm
+    runtime: node
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /
+    plan: free
