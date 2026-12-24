@@ -758,8 +758,14 @@
       }, t);
     }
     function popup(html) {
-      $("modal").innerHTML = html;
-      if (!$("modal").open) $("modal").showModal();
+      const m = $("modal");
+      if (!m) return;
+      m.innerHTML = html;
+      try {
+        if (!m.open) m.showModal();
+      } catch (e) {
+        m.setAttribute("open", "");
+      }
     }
     function ask(text, yesCode, noCode = "menu()") {
       popup(
@@ -1017,6 +1023,7 @@
     }
     function finish() {
       stage = "end";
+      clearTimeout(timer);
       const wt = tricks[0] >= 7 ? 0 : 1;
       const loserTricks = tricks[1 - wt];
       const ht = hakem % 2;
