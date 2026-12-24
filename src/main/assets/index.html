@@ -1001,7 +1001,8 @@
       tricks[turn % 2]++;
       msg = names[turn] + " این دور را برد!";
       draw();
-      later(() => {
+      setTimeout(() => {
+        if (stage !== "collect") return;
         if (tricks[0] >= 7 || tricks[1] >= 7) {
           finish();
           return;
@@ -1086,9 +1087,9 @@
       return `<div class=mini>${Array.from({ length: count }, (_, i) => `<i class=back style="transform:rotate(${(i - (count - 1) / 2) * 2.4}deg)"></i>`).join("")}</div>`;
     }
     function draw() {
-      $("score").textContent = `ما ${n(rounds[0])} ｜ حریف ${n(rounds[1])}`;
+      $("score").textContent = `کل: ما ${n(rounds[0])} ｜ حریف ${n(rounds[1])}`;
       $("info").innerHTML =
-        `<span>دست ${n(round)}</span><b>حاکم: ${names[hakem]}</b>${trump < 0 ? '<span class="trump-badge none">حکم —</span>' : `<span class="trump-badge ${trump === 1 || trump === 3 ? "red" : "blk"}">حکم <b>${suits[trump]}</b></span>`}`;
+        `<span>دست ${n(round)}</span><span class="match-pill">هدف ${n(targetRounds())}</span><b>حاکم: ${names[hakem]}</b>${trump < 0 ? '<span class="trump-badge none">حکم —</span>' : `<span class="trump-badge ${trump === 1 || trump === 3 ? "red" : "blk"}">حکم <b>${suits[trump]}</b></span>`}`;
       $("mine").textContent = `${names[0]} · ${n(hands[0].length)} کارت`;
       $("points").textContent = `دور: ما ${n(tricks[0])} / آن‌ها ${n(tricks[1])}`;
       const showCards = stage === "hakem" ? hakemDraw : trick;
