@@ -696,7 +696,7 @@
       </button>
       <span id="points"></span>
     </footer>
-    <span id="ead">EAD · Hokm V1.0</span>
+    <span id="ead">EAD · Hokm V1.1</span>
     <button hidden id="chatBtn" onclick="chat()">💬</button>
     <div id="notice" role="status"></div>
   </main>
@@ -1022,7 +1022,9 @@
       return `<div class="ledger"><table><thead><tr><th>دست و حاکم</th><th>نتیجه</th><th>ما</th><th>حریف</th></tr></thead><tbody>${records.join("") || '<tr><td colspan="4">هنوز دستی تمام نشده</td></tr>'}</tbody><tfoot><tr><th colspan="2">مجموع</th><th>${n(rounds[0])}</th><th>${n(rounds[1])}</th></tr></tfoot></table></div>`;
     }
     function finish() {
+      if (stage === "end" && $("modal") && $("modal").open) return;
       stage = "end";
+      clearTimeout(timer);
       clearTimeout(timer);
       const wt = tricks[0] >= 7 ? 0 : 1;
       const loserTricks = tricks[1 - wt];
