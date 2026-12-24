@@ -316,7 +316,10 @@
       position: relative;
       height: min(12vh, 19vw);
       font-size: min(3.9vw, 2.2vh);
-      animation: play 0.2s;
+      will-change: transform, opacity;
+    }
+    .pile .card.enter {
+      animation: play 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
     }
     .pile .card em {
       font-size: 2.2em;
@@ -696,7 +699,7 @@
       </button>
       <span id="points"></span>
     </footer>
-    <span id="ead">EAD · Hokm V1.1</span>
+    <span id="ead">EAD · Hokm V1.2</span>
     <button hidden id="chatBtn" onclick="chat()">💬</button>
     <div id="notice" role="status"></div>
   </main>
@@ -756,6 +759,12 @@
         if ($("modal").open) timer = setTimeout(wait, 150);
         else f();
       }, t);
+    }
+    function closePopup() {
+      const m = $("modal");
+      if (!m) return;
+      try { if (m.open) m.close(); } catch (e) {}
+      m.removeAttribute("open");
     }
     function popup(html) {
       const m = $("modal");
@@ -1025,7 +1034,6 @@
       if (stage === "end" && $("modal") && $("modal").open) return;
       stage = "end";
       clearTimeout(timer);
-      clearTimeout(timer);
       const wt = tricks[0] >= 7 ? 0 : 1;
       const loserTricks = tricks[1 - wt];
       const ht = hakem % 2;
@@ -1102,27 +1110,52 @@
       $("mine").textContent = `${names[0]} · ${n(hands[0].length)} کارت`;
       $("points").textContent = `دور: ما ${n(tricks[0])} / آن‌ها ${n(tricks[1])}`;
       const showCards = stage === "hakem" ? hakemDraw : trick;
-      $("table").innerHTML =
-        `<div id=center>${showCards.length ? "" : "♛"}</div>` +
-        hands
-          .map((h, i) =>
-            i
-              ? `<div class=seat style="${pos(coords[i])}">${fan(h.length)}<span class="tag ${turn === i ? "on" : ""} ${stage !== "hakem" && hakem === i ? "hakem" : ""}">${names[i]} · ${n(h.length)}</span></div>`
-              : "",
-          )
-          .join("") +
-        showCards
-          .map(({ c, p }) =>
-            `<div class=pile style="${pos(
-              [
-                [50, 77],
-                [64, 51],
-                [50, 32],
-                [36, 51],
-              ][p],
-            )};rotate:${[4, 8, -5, -8][p]}deg">${face(c, stage === "hakem" && r(c) === 12 ? "ace-card" : "")}</div>`,
-          )
-          .join("");
+      const tbl = $("table");
+      if (!tbl._built) {
+        tbl._built = true;
+        tbl._prevCards = new Set();
+        tbl.innerHTML =
+          `<div id="center">♛</div>` +
+          [1, 2, 3].map((i) => `<div id="seat-${i}" class="seat" style="${pos(coords[i])}"></div>`).join("") +
+          `<div id="piles"></div>`;
+      }
+      const ctr = $("center");
+      if (ctr) ctr.textContent = showCards.length ? "" : "♛";
+      for (let i = 1; i <= 3; i++) {
+        const seatEl = $(`seat-${i}`);
+        if (!seatEl) continue;
+        const hLen = hands[i].length;
+        const tagCls = `tag ${turn === i ? "on" : ""} ${stage !== "hakem" && hakem === i ? "hakem" : ""}`;
+        const seatHtml = `${fan(hLen)}<span class="${tagCls}">${names[i]} · ${n(hLen)}</span>`;
+        if (seatEl._html !== seatHtml) {
+          seatEl.innerHTML = seatHtml;
+          seatEl._html = seatHtml;
+        }
+      }
+      const pilesEl = $("piles");
+      if (pilesEl) {
+        const nextSet = new Set(showCards.map((x) => `${x.p}:${x.c}`));
+        // Remove cards no longer on table
+        for (const el of Array.from(pilesEl.children)) {
+          if (!nextSet.has(el.dataset.key)) el.remove();
+        }
+        // Append only newly played cards so existing cards never flicker or re-animate
+        const existing = new Set(Array.from(pilesEl.children).map((el) => el.dataset.key));
+        const coordsP = [[50, 77], [64, 51], [50, 32], [36, 51]];
+        const rotsP = [4, 8, -5, -8];
+        for (const { c, p } of showCards) {
+          const key = `${p}:${c}`;
+          if (existing.has(key)) continue;
+          const wrap = document.createElement("div");
+          wrap.className = "pile";
+          wrap.dataset.key = key;
+          wrap.style.cssText = `${pos(coordsP[p])};rotate:${rotsP[p]}deg`;
+          const extra = "enter" + (stage === "hakem" && r(c) === 12 ? " ace-card" : "");
+          wrap.innerHTML = face(c, extra);
+          pilesEl.appendChild(wrap);
+        }
+        tbl._prevCards = nextSet;
+      }
       let ui = msg;
       if (stage === "hakem" && hakemWinner >= 0) {
         ui = `<span class="hakem-banner">${msg}</span>`;
