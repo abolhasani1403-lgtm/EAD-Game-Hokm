@@ -185,6 +185,13 @@
       font-weight: bold;
       box-shadow: 0 3px 14px #0004;
     }
+    .gold-muted {
+      background: linear-gradient(#d8ba76, #b6893d);
+      color: #261b09;
+      font-weight: bold;
+      border: 1px solid rgba(255, 232, 170, 0.45);
+      box-shadow: 0 3px 12px #0004;
+    }
     button:disabled {
       opacity: 0.4;
     }
@@ -696,6 +703,7 @@
             '<h2>جدول دست‌ها</h2>' +
               ledger() +
               btn('بازگشت', 'resume()', true),
+            'ledger',
           )
         "
       ></button>
@@ -717,7 +725,7 @@
       </button>
       <span id="points"></span>
     </footer>
-    <span id="ead">EAD · Hokm V1.3</span>
+    <span id="ead">EAD · Hokm V1.4</span>
     <button hidden id="chatBtn" onclick="chat()">💬</button>
     <div id="notice" role="status"></div>
   </main>
@@ -805,28 +813,100 @@
         }
       });
     })();
+    let modalScreen = "", askCancelCode = "";
     function closePopup() {
       const m = $("modal");
+      modalScreen = "";
       if (!m) return;
       m.open = false;
     }
-    function popup(html) {
+    function popup(html, screen = "") {
       const m = $("modal"), b = $("modal-box");
       if (!m || !b) return;
+      modalScreen = screen;
       b.innerHTML = html;
       m.open = true;
       m.scrollTop = 0;
       b.scrollTop = 0;
     }
     function ask(text, yesCode, noCode = "menu()") {
+      askCancelCode = noCode;
       popup(
         `<div class="logo">♛</div><p style="font-size:16px;margin:10px 0 14px">${text}</p>` +
           `<div class="menu-grid">` +
           `<button class="gold" onclick="${yesCode}">تأیید</button>` +
           `<button class="btn-subtle" onclick="${noCode}">انصراف</button>` +
           `</div>`,
+        "ask",
       );
     }
+    window.handleBack = function () {
+      const m = $("modal");
+      const isOpen = !!(m && m.open);
+      if (isOpen) {
+        if (modalScreen === "home") {
+          ask("آیا می‌خواهید از برنامه خارج شوید؟", "exitApp()", "home()");
+          return;
+        }
+        if (modalScreen === "ask") {
+          const code = askCancelCode || (stage === "home" ? "home()" : "resume()");
+          askCancelCode = "";
+          try { new Function(code)(); } catch { stage === "home" ? home() : resume(); }
+          return;
+        }
+        if (modalScreen === "setup") {
+          home();
+          return;
+        }
+        if (modalScreen === "failed") {
+          if (typeof forceLeave === "function") forceLeave();
+          else goHome();
+          return;
+        }
+        if (modalScreen === "chat") {
+          if (typeof closeChat === "function") closeChat();
+          else resume();
+          return;
+        }
+        if (modalScreen === "ledger" || modalScreen === "menu") {
+          resume();
+          return;
+        }
+        if (modalScreen === "result") {
+          if (over) goHome();
+          else closePopup();
+          return;
+        }
+        if (modalScreen === "room") {
+          if (
+            typeof snapshot === "undefined" ||
+            !snapshot ||
+            snapshot.stage === "lobby" ||
+            (snapshot.stage === "end" && snapshot.over)
+          ) {
+            if (typeof leave === "function") leave();
+            else goHome();
+          } else {
+            resume();
+          }
+          return;
+        }
+        if (stage !== "home") resume();
+        else home();
+        return;
+      }
+      if (stage === "home") {
+        home();
+        return;
+      }
+      if (stage === "end" && over) {
+        if (typeof session !== "undefined" && session && typeof leave === "function") leave();
+        else goHome();
+        return;
+      }
+      if (typeof session !== "undefined" && session) roomMenu();
+      else menu();
+    };
     function goHome() {
       clearTimeout(timer);
       if (typeof forceLeave === "function" && session) return forceLeave();
@@ -870,6 +950,7 @@
           `<button onclick="ask('امتیازها پاک شوند و بازی تازه شروع شود؟','start()')">بازی تازه</button>` +
           `<button class="btn-subtle" onclick="ask('از این دست خارج شوید و به صفحهٔ اصلی بروید؟','goHome()')">صفحهٔ اصلی</button>` +
           `</div>`,
+        "menu",
       );
     }
     function resume() {
@@ -1103,7 +1184,9 @@
     function result() {
       popup(
         report +
-          `<button class="gold btn-full" onclick="${over ? "closePopup();start()" : "closePopup();dealRound()"}">${over ? "بازی تازه" : "دست بعدی"}</button>`,
+          `<button class="gold btn-full" onclick="${over ? "closePopup();start()" : "closePopup();dealRound()"}">${over ? "بازی تازه" : "دست بعدی"}</button>` +
+          `<button class="btn-subtle btn-full" onclick="${over ? "goHome()" : "ask('از این بازی خارج شوید و به منوی اصلی بروید؟','goHome()','result()')"}">بازگشت به منوی اصلی</button>`,
+        "result",
       );
     }
     // Vectorized Playing Cards 1.0, Chris Aguilar, LGPL 3.0. Cropped WebP; sources and licenses in court/.
@@ -1223,6 +1306,7 @@
               ? `<button onclick="roomMenu()">در انتظار بقیه (${n(snapshot.ready.length)}/۴)</button>`
               : `<button class="gold" onclick="sendMove('next')">${over ? "بازی مجدد" : "دست بعدی"}</button>`) +
             `<button onclick="roomMenu()">نتیجه</button>` +
+            (over ? `<button onclick="leave()">منوی اصلی</button>` : ``) +
             `</div>`;
         } else {
           ui =
@@ -1230,6 +1314,7 @@
             `<div class="suit-row">` +
             `<button class="gold" onclick="${over ? "closePopup();start()" : "closePopup();dealRound()"}">${over ? "بازی تازه" : "دست بعدی"}</button>` +
             `<button onclick="result()">نتیجه</button>` +
+            `<button onclick="${over ? "goHome()" : "ask('از این بازی خارج شوید و به منوی اصلی بروید؟','goHome()','resume()')"}">منوی اصلی</button>` +
             `</div>`;
         }
       }
@@ -1241,8 +1326,7 @@
     };
     $("modal").oncancel = (e) => {
       e.preventDefault();
-      if (stage !== "home") resume();
-      else menu();
+      handleBack();
     };
   </script>
   <script src="online.js"></script>

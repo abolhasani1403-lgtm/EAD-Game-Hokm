@@ -1,4 +1,4 @@
-// EAD Hokm V1.3 — local seats always rotate so that this player is south.
+// EAD Hokm V1.4 — local seats always rotate so that this player is south.
 let session = null,
   snapshot = null,
   socket = null,
@@ -83,14 +83,15 @@ function home() {
   popup(
     `<div class="logo">♛</div>` +
       `<h1>میز زمرد • حکم</h1>` +
-      `<div class="ver-pill" dir="ltr">EAD · Hokm V1.3</div>` +
+      `<div class="ver-pill" dir="ltr">EAD · Hokm V1.4</div>` +
       `<input id="nick" placeholder="نام شما" maxlength="16" value="${escapeText(saved("hokm_nick") || saved("nick"))}">` +
+      `<button class="gold btn-full" onclick="saveNick();start()">شروع بازی آفلاین</button>` +
       `<div class="menu-grid">` +
       `<button class="gold" onclick="setupRoom(false)">آنلاین</button>` +
       `<button class="gold" onclick="setupRoom(true)">هات‌اسپات</button>` +
       `</div>` +
-      `<button class="btn-full" onclick="saveNick();start()">شروع بازی آفلاین</button>` +
-      `<button class="btn-danger btn-full" onclick="ask('آیا می‌خواهید از برنامه خارج شوید؟','exitApp()','home()')">خروج از برنامه</button>`,
+      `<button class="gold-muted btn-full" style="margin-top:0 !important" onclick="ask('آیا می‌خواهید از برنامه خارج شوید؟','exitApp()','home()')">خروج از برنامه</button>`,
+    "home",
   );
 }
 function saveNick() {
@@ -192,7 +193,7 @@ function setupRoom(lan) {
       }
     })();
     popup(
-      `<h2>هات‌اسپات · حکم V1.3</h2>` +
+      `<h2>هات‌اسپات · حکم V1.4</h2>` +
         `<p>بدون نیاز به ترماکس! هات‌اسپات یا وای‌فای مشترک را روشن کنید:</p>` +
         btn("ساخت اتاق روی این گوشی", "startLocalHost()", true) +
         `<hr><b>اتاق‌های اطراف</b><div id=rooms></div>` +
@@ -203,18 +204,20 @@ function setupRoom(lan) {
         btn("پیوستن دستی", "joinRoom(true,false)", true) +
         `</details>` +
         `<br>${btn("بازگشت", "home()")}<p id=err></p>`,
+      "setup",
     );
     scanRooms();
     return;
   }
   popup(
-    `<h2>${lan ? "هات‌اسپات" : "آنلاین"} · حکم V1.3</h2>` +
+    `<h2>${lan ? "هات‌اسپات" : "آنلاین"} · حکم V1.4</h2>` +
       `<p>${lan ? "میزبان سرور را اجرا کند. بقیه به وای‌فای او وصل شوند و آدرس را وارد کنند." : "آدرس HTTPS سرور مشترک حکم را وارد کنید."}</p>` +
       `<input dir=ltr id=host placeholder="${lan ? "192.168.43.1:8080" : "https://…"}" value="${escapeText(url)}">` +
       `${lan ? btn("این گوشی میزبان است", "$('host').value='127.0.0.1:8080'") : ""}` +
       `${btn("ساخت اتاق", `joinRoom(${lan},true)`, true)}` +
       `<hr><input id=code placeholder="کد شش‌رقمی اتاق" inputmode=numeric maxlength=6>` +
       `${btn("پیوستن", `joinRoom(${lan},false)`, true) + btn("بازگشت", "home()")}<p id=err></p>`,
+    "setup",
   );
 }
 function joinRoom(lan, create) {
@@ -261,7 +264,7 @@ function joinRoom(lan, create) {
 function connect() {
   if (!session) return;
   clearTimeout(retry);
-  if (!snapshot) popup("اتصال به میز…<br>" + btn("لغو", "leave()"));
+  if (!snapshot) popup("اتصال به میز…<br>" + btn("لغو", "leave()"), "room");
   let ws;
   try {
     ws = socket = new WebSocket(session.url);
@@ -313,11 +316,7 @@ function failed(text) {
   socket = null;
   session = null;
   clearTimeout(timer);
-  popup(`<p>${escapeText(text)}</p>` + btn("بازگشت", "forceLeave()", true));
-  $("modal").oncancel = (e) => {
-    e.preventDefault();
-    forceLeave();
-  };
+  popup(`<p>${escapeText(text)}</p>` + btn("بازگشت", "forceLeave()", true), "failed");
 }
 function sendMove(kind, more = {}) {
   if (socket?.readyState === 1)
@@ -342,8 +341,7 @@ function forceLeave() {
   stage = "home";
   $("modal").oncancel = (e) => {
     e.preventDefault();
-    if (stage !== "home") resume();
-    else menu();
+    handleBack();
   };
   updateChatBtn();
   home();
@@ -364,9 +362,9 @@ function confirmLobby() {
   toast("اتاق تأیید شد؛ منتظر پیوستن بقیه بازیکنان…");
 }
 function roomMenu() {
-  if (!snapshot) return popup("اتصال…" + btn("لغو", "leave()"));
+  if (!snapshot) return popup("اتصال…" + btn("لغو", "leave()"), "room");
   const d = snapshot;
-  let html = `<b>اتاق ${n(d.code)} · حکم تا ${n(d.target || targetRounds())} دست · V1.3</b><br>`;
+  let html = `<b>اتاق ${n(d.code)} · حکم تا ${n(d.target || targetRounds())} دست · V1.4</b><br>`;
   const all = d.present.every(Boolean);
   if (d.stage === "lobby") {
     if (hostInfo?.url) {
@@ -408,7 +406,8 @@ function roomMenu() {
     html +
       "<br>" +
       secondBtn +
-      btn("خروج از میز", "leave()"),
+      btn(d.stage === "end" && d.over ? "بازگشت به منوی اصلی" : "خروج از میز", "leave()"),
+    "room",
   );
 }
 function receive(d) {
@@ -434,6 +433,7 @@ function chat() {
   $("chatBtn").textContent = "💬";
   popup(
     `<b>گفت‌وگوی میز</b><div id=log></div><div class=quick>${quick.map((q, i) => btn(q, `postChat(${i})`)).join("")}</div><input id=message maxlength=160 placeholder="پیام شما…">${btn("ارسال", "postChat()", true) + btn("بازگشت", "closeChat()")}`,
+    "chat",
   );
   showLog();
   $("message").onkeydown = (e) => {

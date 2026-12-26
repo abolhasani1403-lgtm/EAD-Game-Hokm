@@ -15,6 +15,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.FrameLayout;
 
 import org.json.JSONArray;
@@ -70,6 +71,12 @@ public class MainActivity extends Activity {
         setContentView(root);
         root.requestApplyInsets();
         game.loadUrl("file:///android_asset/index.html");
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                    this::dispatchBackToWeb);
+        }
     }
 
     private final class Bridge {
@@ -153,9 +160,15 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void dispatchBackToWeb() {
+        if (game != null) {
+            game.evaluateJavascript("if(typeof handleBack==='function')handleBack();else if(typeof menu==='function')menu();", null);
+        }
+    }
+
     @Override
     public void onBackPressed() {
-        game.evaluateJavascript("if(typeof menu==='function')menu();", null);
+        dispatchBackToWeb();
     }
 
     @Override

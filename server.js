@@ -1,4 +1,4 @@
-// EAD Hokm V1.3 — single-process authoritative table server (Render-ready)
+// EAD Hokm V1.4 — single-process authoritative table server (Render-ready)
 const http = require("node:http"),
   fs = require("node:fs"),
   path = require("node:path"),
@@ -450,5 +450,5 @@ setInterval(() => {
 }, 15000).unref();
 
 server.listen(Number(process.env.PORT || 8080), "0.0.0.0", () =>
-  console.log("EAD Hokm V1.3 http://127.0.0.1:" + server.address().port),
+  console.log("EAD Hokm V1.4 http://127.0.0.1:" + server.address().port),
 );
