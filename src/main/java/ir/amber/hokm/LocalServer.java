@@ -349,6 +349,7 @@ public class LocalServer {
         }
 
         int seatIdx;
+        boolean reconnected = false;
         synchronized (g) {
             if (!token.isEmpty()) {
                 seatIdx = -1;
@@ -364,6 +365,8 @@ public class LocalServer {
                 }
                 Client prev = g.seats[seatIdx].ws;
                 if (prev != null && prev != client) prev.closeQuietly();
+                g.seats[seatIdx].botControl = false;
+                reconnected = !"lobby".equals(g.stage);
             } else {
                 seatIdx = -1;
                 for (int k = 0; k < 4; k++) {
@@ -382,7 +385,9 @@ public class LocalServer {
                         return;
                     }
                 }
-                g.seats[seatIdx] = new Seat(name, randomHex(24));
+                String newToken = randomHex(24);
+                g.seats[seatIdx] = new Seat(name, newToken);
+                if (g.hostToken == null) g.hostToken = newToken;
             }
             client.room = g;
             client.seatIndex = seatIdx;
@@ -394,6 +399,9 @@ public class LocalServer {
                 joined.put("code", g.code);
                 send(client, joined);
             } catch (JSONException ignored) {
+            }
+            if (reconnected) {
+                broadcastNotice(g, "«" + g.seats[seatIdx].name + "» دوباره متصل شد");
             }
             update(g);
         }
@@ -410,6 +418,168 @@ public class LocalServer {
         client.closeQuietly();
     }
 
+    private void broadcastNotice(Room g, String text) {
+        try {
+            JSONObject n = new JSONObject();
+            n.put("type", "notice");
+            n.put("text", text);
+            broadcast(g, n);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    private boolean isConnected(Seat s) {
+        return s != null && s.ws != null && !s.ws.closed;
+    }
+
+    private boolean isBotControlled(Seat s) {
+        return s != null && (s.isBot || s.botControl);
+    }
+
+    private boolean isSeatActive(Seat s) {
+        return s != null && (s.isBot || s.botControl || isConnected(s));
+    }
+
+    private boolean full(Room g) {
+        for (Seat s : g.seats) {
+            if (!isSeatActive(s)) return false;
+        }
+        return true;
+    }
+
+    private boolean hasConnectedHuman(Room g) {
+        for (Seat s : g.seats) {
+            if (s != null && !s.isBot && isConnected(s)) return true;
+        }
+        return false;
+    }
+
+    private int hostSeat(Room g) {
+        if (g.hostToken != null) {
+            for (int k = 0; k < 4; k++) {
+                Seat s = g.seats[k];
+                if (s != null && !s.isBot && g.hostToken.equals(s.token)) return k;
+            }
+        }
+        for (int k = 0; k < 4; k++) {
+            Seat s = g.seats[k];
+            if (s != null && !s.isBot && isConnected(s)) {
+                g.hostToken = s.token;
+                return k;
+            }
+        }
+        for (int k = 0; k < 4; k++) {
+            if (g.seats[k] != null && !g.seats[k].isBot) return k;
+        }
+        return 0;
+    }
+
+    private int botChooseTrump(int[] h) {
+        int bestK = 0, bestScore = -1;
+        for (int k = 0; k < 4; k++) {
+            int cnt = 0, sum = 0;
+            for (int c : h) {
+                if (suit(c) == k) {
+                    cnt++;
+                    sum += rank(c);
+                }
+            }
+            int sc = cnt * 10 + sum;
+            if (sc > bestScore) {
+                bestScore = sc;
+                bestK = k;
+            }
+        }
+        return bestK;
+    }
+
+    private int botChooseCard(Room g, int seatIdx) {
+        int[] h = g.hands[seatIdx];
+        if (h == null || h.length == 0) return -1;
+        List<Integer> legal = new ArrayList<>();
+        if (!g.trick.isEmpty()) {
+            int lead = suit(g.trick.get(0).c);
+            for (int c : h) if (suit(c) == lead) legal.add(c);
+        }
+        if (legal.isEmpty()) {
+            for (int c : h) legal.add(c);
+        }
+        legal.sort((x, y) -> Integer.compare(rank(x), rank(y)));
+        if (g.trick.isEmpty()) {
+            for (int c : legal) if (rank(c) == 12 && suit(c) != g.trump) return c;
+            for (int c : legal) if (suit(c) != g.trump) return c;
+            return legal.get(0);
+        }
+        int lead = suit(g.trick.get(0).c);
+        PlayCard w = trickWinner(g);
+        int wScore = cardScore(w.c, lead, g.trump);
+        List<Integer> wins = new ArrayList<>();
+        for (int c : legal) {
+            if (cardScore(c, lead, g.trump) > wScore) wins.add(c);
+        }
+        if (w.p % 2 == seatIdx % 2) return legal.get(0);
+        if (!wins.isEmpty()) return g.trick.size() == 3 ? wins.get(0) : wins.get(wins.size() - 1);
+        return legal.get(0);
+    }
+
+    private boolean autoReadyBots(Room g) {
+        if (!"end".equals(g.stage)) return false;
+        boolean changed = false;
+        for (int k = 0; k < 4; k++) {
+            if (isBotControlled(g.seats[k]) && !g.ready.contains(k)) {
+                g.ready.add(k);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private void scheduleBotIfNeeded(Room g) {
+        if (scheduler == null || !rooms.containsKey(g.code)) return;
+        if (!full(g)) return;
+        if ("end".equals(g.stage)) {
+            boolean changed = autoReadyBots(g);
+            if (g.ready.size() >= 4 && hasConnectedHuman(g)) {
+                final int expectedRev = g.rev;
+                scheduler.schedule(() -> {
+                    synchronized (g) {
+                        if (!rooms.containsKey(g.code) || !"end".equals(g.stage) || g.rev != expectedRev) return;
+                        if (g.over) {
+                            g.rounds = new int[]{0, 0};
+                            g.history.clear();
+                            g.round = 0;
+                            g.over = false;
+                            startHakemDraw(g);
+                        } else {
+                            dealRound(g);
+                        }
+                    }
+                }, 600, TimeUnit.MILLISECONDS);
+            } else if (changed) {
+                for (int i = 0; i < 4; i++) sendState(g, i);
+            }
+            return;
+        }
+        if (!"trump".equals(g.stage) && !"play".equals(g.stage)) return;
+        final int turnIdx = g.turn;
+        if (!isBotControlled(g.seats[turnIdx])) return;
+        final int expectedRev = g.rev;
+        long delay = "trump".equals(g.stage) ? 750 : 620;
+        scheduler.schedule(() -> {
+            synchronized (g) {
+                if (!rooms.containsKey(g.code) || g.rev != expectedRev || g.turn != turnIdx
+                        || !full(g) || !isBotControlled(g.seats[turnIdx])) return;
+                if ("trump".equals(g.stage)) {
+                    g.trump = botChooseTrump(g.hands[turnIdx] == null ? new int[0] : g.hands[turnIdx]);
+                    dealRemaining8(g);
+                } else if ("play".equals(g.stage)) {
+                    int c = botChooseCard(g, turnIdx);
+                    if (c >= 0) executePlay(g, turnIdx, c);
+                }
+            }
+        }, delay, TimeUnit.MILLISECONDS);
+    }
+
     private void detach(Client client, boolean quit) {
         Room g = client.room;
         if (g == null) return;
@@ -420,44 +590,46 @@ public class LocalServer {
             Seat seat = g.seats[idx];
             if (seat == null || seat.ws != client) return;
             seat.ws = null;
-            if ("lobby".equals(g.stage) && quit) {
-                g.seats[idx] = null;
-            }
-            if (quit && !"lobby".equals(g.stage)) {
-                try {
-                    JSONObject err = new JSONObject();
-                    err.put("type", "error");
-                    err.put("text", "یکی از بازیکنان خارج شد؛ میز بسته شد.");
-                    broadcast(g, err);
-                } catch (JSONException ignored) {
+            if ("lobby".equals(g.stage)) {
+                if (quit) {
+                    g.seats[idx] = null;
+                    if (seat.token != null && seat.token.equals(g.hostToken)) g.hostToken = null;
+                    update(g);
+                    return;
                 }
-                rooms.remove(g.code);
-                for (Seat p : g.seats) {
-                    if (p != null && p.ws != null) p.ws.closeQuietly();
+                if (scheduler != null) {
+                    Seat targetSeat = seat;
+                    scheduler.schedule(() -> {
+                        synchronized (g) {
+                            if ("lobby".equals(g.stage) && g.seats[idx] == targetSeat && targetSeat.ws == null) {
+                                g.seats[idx] = null;
+                                if (targetSeat.token != null && targetSeat.token.equals(g.hostToken)) g.hostToken = null;
+                                update(g);
+                            }
+                        }
+                    }, 30, TimeUnit.SECONDS);
                 }
+                update(g);
                 return;
             }
-            if ("lobby".equals(g.stage) && !quit && scheduler != null) {
-                Seat targetSeat = seat;
-                scheduler.schedule(() -> {
-                    synchronized (g) {
-                        if ("lobby".equals(g.stage) && g.seats[idx] == targetSeat && targetSeat.ws == null) {
-                            g.seats[idx] = null;
-                            update(g);
-                        }
-                    }
-                }, 30, TimeUnit.SECONDS);
+            if (quit) {
+                if (!hasConnectedHuman(g)) {
+                    rooms.remove(g.code);
+                    return;
+                }
+                String oldName = seat.name;
+                seat.isBot = true;
+                seat.botControl = true;
+                seat.token = null;
+                if (!seat.name.contains("ربات")) seat.name = seat.name + " (ربات)";
+                broadcastNotice(g, "«" + oldName + "» از میز خارج شد؛ ربات جایگزین شد");
+                update(g);
+                return;
             }
+            seat.botControl = false;
+            broadcastNotice(g, "اتصال «" + seat.name + "» قطع شد");
             update(g);
         }
-    }
-
-    private boolean full(Room g) {
-        int c = 0;
-        for (Seat s : g.seats) {
-            if (s != null && s.ws != null && !s.ws.closed) c++;
-        }
-        return c == 4;
     }
 
     private int suit(int c) {
@@ -643,10 +815,65 @@ public class LocalServer {
         }
         if (wt != ht) g.hakem = (g.hakem + 1) % 4;
         g.over = g.rounds[0] >= g.target || g.rounds[1] >= g.target;
+        autoReadyBots(g);
+    }
+
+    private boolean executePlay(Room g, int i, int c) {
+        if (!contains(g.hands[i], c)) return false;
+        if (!g.trick.isEmpty()) {
+            int lead = suit(g.trick.get(0).c);
+            if (suit(c) != lead && hasSuit(g.hands[i], lead)) return false;
+            if (lead != g.trump && suit(c) == g.trump
+                    && cardScore(c, lead, g.trump) > cardScore(trickWinner(g).c, lead, g.trump)) {
+                g.cuts++;
+            }
+        }
+        g.hands[i] = removeOne(g.hands[i], c);
+        g.trick.add(new PlayCard(i, c));
+        g.turn = (i + 1) % 4;
+        if (g.trick.size() == 4) {
+            g.turn = trickWinner(g).p;
+            g.stage = "collect";
+            g.tricks[g.turn % 2]++;
+            final int cRound = g.round;
+            if (scheduler != null) {
+                scheduler.schedule(() -> {
+                    synchronized (g) {
+                        if (!rooms.containsKey(g.code) || !"collect".equals(g.stage) || g.round != cRound) return;
+                        if (g.tricks[0] >= 7 || g.tricks[1] >= 7) {
+                            finish(g);
+                        } else {
+                            g.stage = "play";
+                            g.trick.clear();
+                        }
+                        update(g);
+                    }
+                }, 1050, TimeUnit.MILLISECONDS);
+            }
+        }
+        update(g);
+        return true;
     }
 
     private void action(Room g, int i, JSONObject m) {
         String kind = m.optString("kind", "");
+        if ("ping".equals(kind)) {
+            Seat p = g.seats[i];
+            if (isConnected(p)) {
+                try {
+                    JSONObject pong = new JSONObject();
+                    pong.put("type", "pong");
+                    pong.put("t", System.currentTimeMillis());
+                    send(p.ws, pong);
+                } catch (JSONException ignored) {
+                }
+            }
+            return;
+        }
+        if ("sync".equals(kind)) {
+            sendState(g, i);
+            return;
+        }
         if ("chat".equals(kind)) {
             boolean canChat = "end".equals(g.stage)
                     || "collect".equals(g.stage)
@@ -669,16 +896,69 @@ public class LocalServer {
             }
             return;
         }
+        if ("lobby".equals(g.stage) && "swap".equals(kind)) {
+            if (i != hostSeat(g)) {
+                sendState(g, i);
+                return;
+            }
+            int a = m.optInt("a", -1);
+            int b = m.optInt("b", -1);
+            if (a < 0 || a > 3 || b < 0 || b > 3 || a == b) {
+                sendState(g, i);
+                return;
+            }
+            Seat tmp = g.seats[a];
+            g.seats[a] = g.seats[b];
+            g.seats[b] = tmp;
+            if (g.seats[a] != null && g.seats[a].ws != null) g.seats[a].ws.seatIndex = a;
+            if (g.seats[b] != null && g.seats[b].ws != null) g.seats[b].ws.seatIndex = b;
+            update(g);
+            return;
+        }
+        if ("lobby".equals(g.stage) && "begin".equals(kind)) {
+            if (i != hostSeat(g)) {
+                sendState(g, i);
+                return;
+            }
+            if (m.optBoolean("fillBots", false)) {
+                for (int k = 0; k < 4; k++) {
+                    if (g.seats[k] == null) {
+                        g.seats[k] = new Seat("ربات " + (k + 1), true);
+                    }
+                }
+            }
+            if (!full(g)) {
+                sendState(g, i);
+                return;
+            }
+            startHakemDraw(g);
+            return;
+        }
+        if (!"lobby".equals(g.stage) && "setBot".equals(kind)) {
+            int sIdx = m.optInt("seat", -1);
+            if (sIdx < 0 || sIdx > 3) {
+                sendState(g, i);
+                return;
+            }
+            Seat target = g.seats[sIdx];
+            if (target == null || target.isBot || isConnected(target)) {
+                sendState(g, i);
+                return;
+            }
+            target.botControl = m.optBoolean("enable", true);
+            if (target.botControl) {
+                broadcastNotice(g, "ربات تا اتصال مجدد جای «" + target.name + "» بازی می‌کند");
+            }
+            update(g);
+            return;
+        }
         if (!full(g)) {
             sendState(g, i);
             return;
         }
-        if ("lobby".equals(g.stage) && "begin".equals(kind) && i == 0) {
-            startHakemDraw(g);
-            return;
-        }
         if ("end".equals(g.stage) && "next".equals(kind) && !g.ready.contains(i)) {
             g.ready.add(i);
+            autoReadyBots(g);
             if (g.ready.size() < 4) {
                 update(g);
                 return;
@@ -710,45 +990,9 @@ public class LocalServer {
         }
         if ("play".equals(g.stage) && "play".equals(kind)) {
             int c = m.optInt("c", -1);
-            if (!contains(g.hands[i], c)) {
+            if (!executePlay(g, i, c)) {
                 sendState(g, i);
-                return;
             }
-            if (!g.trick.isEmpty()) {
-                int lead = suit(g.trick.get(0).c);
-                if (suit(c) != lead && hasSuit(g.hands[i], lead)) {
-                    sendState(g, i);
-                    return;
-                }
-                if (lead != g.trump && suit(c) == g.trump
-                        && cardScore(c, lead, g.trump) > cardScore(trickWinner(g).c, lead, g.trump)) {
-                    g.cuts++;
-                }
-            }
-            g.hands[i] = removeOne(g.hands[i], c);
-            g.trick.add(new PlayCard(i, c));
-            g.turn = (i + 1) % 4;
-            if (g.trick.size() == 4) {
-                g.turn = trickWinner(g).p;
-                g.stage = "collect";
-                g.tricks[g.turn % 2]++;
-                final int cRound = g.round;
-                if (scheduler != null) {
-                    scheduler.schedule(() -> {
-                        synchronized (g) {
-                            if (!rooms.containsKey(g.code) || !"collect".equals(g.stage) || g.round != cRound) return;
-                            if (g.tricks[0] >= 7 || g.tricks[1] >= 7) {
-                                finish(g);
-                            } else {
-                                g.stage = "play";
-                                g.trick.clear();
-                            }
-                            update(g);
-                        }
-                    }, 1050, TimeUnit.MILLISECONDS);
-                }
-            }
-            update(g);
             return;
         }
         sendState(g, i);
@@ -769,6 +1013,7 @@ public class LocalServer {
         s.put("over", g.over);
         s.put("cuts", g.cuts);
         s.put("me", i);
+        s.put("hostSeat", hostSeat(g));
 
         JSONArray hd = new JSONArray();
         for (PlayCard pc : g.hakemDraw) {
@@ -795,13 +1040,19 @@ public class LocalServer {
 
         JSONArray people = new JSONArray();
         JSONArray present = new JSONArray();
+        JSONArray isBot = new JSONArray();
+        JSONArray botControl = new JSONArray();
         for (int k = 0; k < 4; k++) {
             Seat seat = g.seats[k];
             people.put(seat == null ? JSONObject.NULL : seat.name);
-            present.put(seat != null && seat.ws != null && !seat.ws.closed);
+            present.put(isConnected(seat));
+            isBot.put(seat != null && seat.isBot);
+            botControl.put(isBotControlled(seat));
         }
         s.put("people", people);
         s.put("present", present);
+        s.put("isBot", isBot);
+        s.put("botControl", botControl);
 
         JSONArray hand = new JSONArray();
         JSONArray counts = new JSONArray();
@@ -822,13 +1073,14 @@ public class LocalServer {
         g.touch = System.currentTimeMillis();
         for (int i = 0; i < 4; i++) {
             Seat p = g.seats[i];
-            if (p != null && p.ws != null && !p.ws.closed) {
+            if (isConnected(p)) {
                 try {
                     send(p.ws, buildState(g, i));
                 } catch (JSONException ignored) {
                 }
             }
         }
+        scheduleBotIfNeeded(g);
     }
 
     private void sendState(Room g, int i) {
@@ -1111,14 +1363,23 @@ public class LocalServer {
     }
 
     private static class Seat {
-        final String name;
-        final String token;
+        String name;
+        String token;
         Client ws;
+        boolean isBot = false;
+        boolean botControl = false;
         long lastChat = 0;
 
         Seat(String name, String token) {
             this.name = name;
             this.token = token;
+        }
+
+        Seat(String name, boolean isBot) {
+            this.name = name;
+            this.token = null;
+            this.isBot = isBot;
+            this.botControl = isBot;
         }
     }
 
@@ -1137,6 +1398,7 @@ public class LocalServer {
         final int target;
         String stage = "lobby";
         final Seat[] seats = new Seat[4];
+        String hostToken = null;
         int[][] hands = new int[4][0];
         List<Integer> deck = new ArrayList<>();
         List<PlayCard> hakemDraw = new ArrayList<>();

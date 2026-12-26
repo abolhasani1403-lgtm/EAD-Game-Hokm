@@ -1,4 +1,4 @@
-// EAD Hokm V1.4 — single-process authoritative table server (Render-ready)
+// EAD Hokm V1.5 — single-process authoritative table server (Render-ready)
 const http = require("node:http"),
   fs = require("node:fs"),
   path = require("node:path"),
@@ -27,13 +27,17 @@ const server = http.createServer((req, res) => {
     .pipe(res);
 });
 
-const hub = new WebSocketServer({ server, path: "/room", maxPayload: 2048 }),
+const hub = new WebSocketServer({ server, path: "/room", maxPayload: 4096 }),
   rooms = new Map();
 
 const suit = (c) => Math.floor(c / 13),
   rank = (c) => c % 13,
   send = (ws, data) => {
-    if (ws?.readyState === 1) ws.send(JSON.stringify(data));
+    if (ws?.readyState === 1) {
+      try {
+        ws.send(JSON.stringify(data));
+      } catch {}
+    }
   };
 
 function score(c, lead, trump) {
@@ -45,7 +49,23 @@ function winner(g) {
     score(a.c, lead, g.trump) > score(b.c, lead, g.trump) ? a : b,
   );
 }
-const full = (g) => g.seats.filter((p) => p?.ws?.readyState === 1).length === 4;
+const isConnected = (p) => !!(p && p.ws && p.ws.readyState === 1);
+const isBotControlled = (p) => !!(p && (p.isBot || p.botControl));
+const isSeatActive = (p) => !!(p && (p.isBot || p.botControl || isConnected(p)));
+const canProgress = (g) => g.seats.every((p) => isSeatActive(p));
+const hasConnectedHuman = (g) => g.seats.some((p) => p && !p.isBot && isConnected(p));
+function hostSeat(g) {
+  if (g.hostToken) {
+    const idx = g.seats.findIndex((p) => p && !p.isBot && p.token === g.hostToken);
+    if (idx >= 0) return idx;
+  }
+  const fallback = g.seats.findIndex((p) => p && !p.isBot && isConnected(p));
+  if (fallback >= 0) {
+    g.hostToken = g.seats[fallback].token;
+    return fallback;
+  }
+  return g.seats.findIndex((p) => p && !p.isBot);
+}
 function broadcast(g, event) {
   for (const p of g.seats) send(p?.ws, event);
 }
@@ -59,6 +79,43 @@ function buildDeck() {
     throw new Error("Deck integrity check failed");
   }
   return d;
+}
+function botChooseTrump(h) {
+  let bestK = 0,
+    bestScore = -1;
+  for (let k = 0; k < 4; k++) {
+    const cards = h.filter((c) => suit(c) === k);
+    const sc = cards.length * 10 + cards.reduce((a, c) => a + rank(c), 0);
+    if (sc > bestScore) {
+      bestScore = sc;
+      bestK = k;
+    }
+  }
+  return bestK;
+}
+function botChooseCard(g, seatIdx) {
+  const h = g.hands?.[seatIdx] || [];
+  let legal = h;
+  if (g.trick.length) {
+    const lead = suit(g.trick[0].c);
+    const same = h.filter((c) => suit(c) === lead);
+    if (same.length) legal = same;
+  }
+  const a = legal.slice().sort((x, y) => rank(x) - rank(y));
+  if (!g.trick.length) {
+    return (
+      a.find((c) => rank(c) === 12 && suit(c) !== g.trump) ??
+      a.find((c) => suit(c) !== g.trump) ??
+      a[0]
+    );
+  }
+  const lead = suit(g.trick[0].c);
+  const w = winner(g);
+  const wScore = score(w.c, lead, g.trump);
+  const wins = a.filter((c) => score(c, lead, g.trump) > wScore);
+  if (w.p % 2 === seatIdx % 2) return a[0];
+  if (wins.length) return g.trick.length === 3 ? wins[0] : wins[wins.length - 1];
+  return a[0];
 }
 function payload(g, i) {
   return {
@@ -81,8 +138,11 @@ function payload(g, i) {
     ready: g.ready || [],
     cuts: g.cuts || 0,
     me: i,
-    people: g.seats.map((x) => x?.name),
-    present: g.seats.map((x) => !!x?.ws),
+    hostSeat: hostSeat(g),
+    people: g.seats.map((x) => x?.name ?? null),
+    present: g.seats.map((x) => isConnected(x)),
+    isBot: g.seats.map((x) => !!x?.isBot),
+    botControl: g.seats.map((x) => isBotControlled(x)),
     hand: g.hands?.[i] || [],
     counts: g.hands ? g.hands.map((h) => h.length) : [0, 0, 0, 0],
   };
@@ -91,15 +151,73 @@ function update(g) {
   g.rev++;
   g.touch = Date.now();
   g.seats.forEach((p, i) => {
-    if (p?.ws) send(p.ws, payload(g, i));
+    if (isConnected(p)) send(p.ws, payload(g, i));
   });
+  scheduleBotIfNeeded(g);
 }
 function sendState(g, i) {
   const p = g.seats[i];
-  if (p?.ws) send(p.ws, payload(g, i));
+  if (isConnected(p)) send(p.ws, payload(g, i));
+}
+function autoReadyBots(g) {
+  if (g.stage !== "end") return false;
+  let changed = false;
+  for (let k = 0; k < 4; k++) {
+    if (isBotControlled(g.seats[k]) && !g.ready.includes(k)) {
+      g.ready.push(k);
+      changed = true;
+    }
+  }
+  return changed;
+}
+function scheduleBotIfNeeded(g) {
+  if (!rooms.has(g.code)) return;
+  if (!canProgress(g)) return;
+  if (g.stage === "end") {
+    const changed = autoReadyBots(g);
+    if (g.ready.length >= 4 && hasConnectedHuman(g)) {
+      const expectedRev = g.rev;
+      setTimeout(() => {
+        if (!rooms.has(g.code) || g.stage !== "end" || g.rev !== expectedRev) return;
+        if (g.over) {
+          Object.assign(g, { rounds: [0, 0], history: [], round: 0, over: false });
+          startHakemDraw(g);
+        } else {
+          dealRound(g);
+        }
+      }, 600);
+    } else if (changed) {
+      g.seats.forEach((p, i) => {
+        if (isConnected(p)) send(p.ws, payload(g, i));
+      });
+    }
+    return;
+  }
+  if (g.stage !== "trump" && g.stage !== "play") return;
+  const turnIdx = g.turn;
+  if (!isBotControlled(g.seats[turnIdx])) return;
+  const expectedRev = g.rev;
+  const delay = g.stage === "trump" ? 750 : 620;
+  setTimeout(() => {
+    if (
+      !rooms.has(g.code) ||
+      g.rev !== expectedRev ||
+      g.turn !== turnIdx ||
+      !canProgress(g) ||
+      !isBotControlled(g.seats[turnIdx])
+    )
+      return;
+    if (g.stage === "trump") {
+      g.trump = botChooseTrump(g.hands?.[turnIdx] || []);
+      dealRemaining8(g);
+    } else if (g.stage === "play") {
+      const c = botChooseCard(g, turnIdx);
+      if (c !== undefined) executePlay(g, turnIdx, c);
+    }
+  }, delay);
 }
 
-// Step 1: Room host (seat 0) deals ONE face-up card at a time starting from seat 1 (right of host) until an Ace appears.
+// Step 1: Deal ONE face-up card at a time starting from seat 1 until an Ace appears.
 function startHakemDraw(g) {
   Object.assign(g, {
     stage: "hakem",
@@ -116,7 +234,7 @@ function startHakemDraw(g) {
   update(g);
   function step() {
     if (!rooms.has(g.code) || g.stage !== "hakem") return;
-    if (!full(g)) {
+    if (!canProgress(g)) {
       setTimeout(step, 500);
       return;
     }
@@ -220,9 +338,56 @@ function finish(g) {
   });
   if (wt !== ht) g.hakem = (g.hakem + 1) % 4;
   g.over = g.rounds[0] >= g.target || g.rounds[1] >= g.target;
+  autoReadyBots(g);
+}
+
+function executePlay(g, i, c) {
+  const h = g.hands?.[i] || [];
+  if (!h.includes(c)) return false;
+  if (g.trick.length) {
+    const lead = suit(g.trick[0].c);
+    if (suit(c) !== lead && h.some((x) => suit(x) === lead)) return false;
+    if (
+      lead !== g.trump &&
+      suit(c) === g.trump &&
+      score(c, lead, g.trump) > score(winner(g).c, lead, g.trump)
+    ) {
+      g.cuts++;
+    }
+  }
+  h.splice(h.indexOf(c), 1);
+  g.trick.push({ p: i, c });
+  g.turn = (i + 1) % 4;
+  if (g.trick.length === 4) {
+    g.turn = winner(g).p;
+    g.stage = "collect";
+    g.tricks[g.turn % 2]++;
+    const cRound = g.round;
+    setTimeout(() => {
+      if (!rooms.has(g.code) || g.stage !== "collect" || g.round !== cRound)
+        return;
+      if (g.tricks[0] >= 7 || g.tricks[1] >= 7) {
+        finish(g);
+      } else {
+        g.stage = "play";
+        g.trick = [];
+      }
+      update(g);
+    }, 1050);
+  }
+  update(g);
+  return true;
 }
 
 function action(g, i, m) {
+  if (m.kind === "ping") {
+    send(g.seats[i]?.ws, { type: "pong", t: Date.now() });
+    return;
+  }
+  if (m.kind === "sync") {
+    sendState(g, i);
+    return;
+  }
   if (m.kind === "chat") {
     const canChat =
       g.stage === "end" ||
@@ -232,20 +397,72 @@ function action(g, i, m) {
     if (typeof m.text !== "string" || !m.text.trim() || m.text.length > 160)
       return;
     const p = g.seats[i];
-    if (Date.now() - p.sent < 600) return;
+    if (!p || Date.now() - p.sent < 600) return;
     p.sent = Date.now();
     broadcast(g, { type: "chat", name: p.name, text: m.text.trim() });
     return;
   }
-  if (!full(g)) {
+  if (g.stage === "lobby" && m.kind === "swap") {
+    if (i !== hostSeat(g)) return sendState(g, i);
+    const a = m.a,
+      b = m.b;
+    if (
+      !Number.isInteger(a) ||
+      !Number.isInteger(b) ||
+      a < 0 ||
+      a > 3 ||
+      b < 0 ||
+      b > 3 ||
+      a === b
+    )
+      return sendState(g, i);
+    const tmp = g.seats[a];
+    g.seats[a] = g.seats[b];
+    g.seats[b] = tmp;
+    if (g.seats[a]?.ws) g.seats[a].ws.i = a;
+    if (g.seats[b]?.ws) g.seats[b].ws.i = b;
+    return update(g);
+  }
+  if (g.stage === "lobby" && m.kind === "begin") {
+    if (i !== hostSeat(g)) return sendState(g, i);
+    if (m.fillBots) {
+      for (let k = 0; k < 4; k++) {
+        if (!g.seats[k]) {
+          g.seats[k] = {
+            name: `ربات ${k + 1}`,
+            isBot: true,
+            botControl: true,
+            ws: null,
+            token: null,
+            sent: 0,
+          };
+        }
+      }
+    }
+    if (!canProgress(g)) return sendState(g, i);
+    return startHakemDraw(g);
+  }
+  if (g.stage !== "lobby" && m.kind === "setBot") {
+    const sIdx = m.seat;
+    if (!Number.isInteger(sIdx) || sIdx < 0 || sIdx > 3) return sendState(g, i);
+    const target = g.seats[sIdx];
+    if (!target || target.isBot || isConnected(target)) return sendState(g, i);
+    target.botControl = !!m.enable;
+    if (target.botControl) {
+      broadcast(g, {
+        type: "notice",
+        text: `ربات تا اتصال مجدد جای «${target.name}» بازی می‌کند`,
+      });
+    }
+    return update(g);
+  }
+  if (!canProgress(g)) {
     sendState(g, i);
     return;
   }
-  if (g.stage === "lobby" && m.kind === "begin" && i === 0) {
-    return startHakemDraw(g);
-  }
   if (g.stage === "end" && m.kind === "next" && !g.ready.includes(i)) {
     g.ready.push(i);
+    autoReadyBots(g);
     if (g.ready.length < 4) return update(g);
     if (g.over) {
       Object.assign(g, { rounds: [0, 0], history: [], round: 0, over: false });
@@ -257,7 +474,6 @@ function action(g, i, m) {
     sendState(g, i);
     return;
   }
-  const h = g.hands?.[i] || [];
   if (g.stage === "trump" && m.kind === "trump") {
     const k = m.k;
     if (!Number.isInteger(k) || k < 0 || k > 3) {
@@ -268,46 +484,8 @@ function action(g, i, m) {
     return dealRemaining8(g);
   }
   if (g.stage === "play" && m.kind === "play") {
-    const c = m.c;
-    if (!h.includes(c)) {
-      sendState(g, i);
-      return;
-    }
-    if (g.trick.length) {
-      const lead = suit(g.trick[0].c);
-      if (suit(c) !== lead && h.some((x) => suit(x) === lead)) {
-        sendState(g, i);
-        return;
-      }
-      if (
-        lead !== g.trump &&
-        suit(c) === g.trump &&
-        score(c, lead, g.trump) > score(winner(g).c, lead, g.trump)
-      ) {
-        g.cuts++;
-      }
-    }
-    h.splice(h.indexOf(c), 1);
-    g.trick.push({ p: i, c });
-    g.turn = (i + 1) % 4;
-    if (g.trick.length === 4) {
-      g.turn = winner(g).p;
-      g.stage = "collect";
-      g.tricks[g.turn % 2]++;
-      const cRound = g.round;
-      setTimeout(() => {
-        if (!rooms.has(g.code) || g.stage !== "collect" || g.round !== cRound)
-          return;
-        if (g.tricks[0] >= 7 || g.tricks[1] >= 7) {
-          finish(g);
-        } else {
-          g.stage = "play";
-          g.trick = [];
-        }
-        update(g);
-      }, 1050);
-    }
-    return update(g);
+    if (!executePlay(g, i, m.c)) sendState(g, i);
+    return;
   }
   sendState(g, i);
 }
@@ -316,26 +494,49 @@ function detach(ws, quit = false) {
   const g = ws.room;
   if (!g) return;
   ws.room = null;
-  const seat = g.seats[ws.i];
+  const idx = ws.i;
+  const seat = g.seats[idx];
   if (seat?.ws !== ws) return;
   seat.ws = null;
-  if (g.stage === "lobby" && quit) g.seats[ws.i] = null;
-  if (quit && g.stage !== "lobby") {
-    broadcast(g, {
-      type: "error",
-      text: "یکی از بازیکنان خارج شد؛ میز بسته شد.",
-    });
-    rooms.delete(g.code);
-    for (const p of g.seats) if (p?.ws) p.ws.close();
-    return;
-  }
-  if (g.stage === "lobby" && !quit)
+  if (g.stage === "lobby") {
+    if (quit) {
+      g.seats[idx] = null;
+      if (g.hostToken === seat.token) g.hostToken = null;
+      update(g);
+      return;
+    }
     setTimeout(() => {
-      if (g.stage === "lobby" && g.seats[ws.i] === seat && !seat.ws) {
-        g.seats[ws.i] = null;
+      if (g.stage === "lobby" && g.seats[idx] === seat && !seat.ws) {
+        g.seats[idx] = null;
+        if (g.hostToken === seat.token) g.hostToken = null;
         update(g);
       }
     }, 30000);
+    update(g);
+    return;
+  }
+  if (quit) {
+    if (!hasConnectedHuman(g)) {
+      rooms.delete(g.code);
+      return;
+    }
+    const oldName = seat.name;
+    seat.isBot = true;
+    seat.botControl = true;
+    seat.token = null;
+    if (!seat.name.includes("ربات")) seat.name = `${seat.name} (ربات)`;
+    broadcast(g, {
+      type: "notice",
+      text: `«${oldName}» از میز خارج شد؛ ربات جایگزین شد`,
+    });
+    update(g);
+    return;
+  }
+  seat.botControl = false;
+  broadcast(g, {
+    type: "notice",
+    text: `اتصال «${seat.name}» قطع شد`,
+  });
   update(g);
 }
 
@@ -347,11 +548,12 @@ hub.on("connection", (ws) => {
   let windowStart = 0,
     count = 0;
   ws.on("message", (data) => {
+    ws.alive = true;
     if (Date.now() - windowStart > 1000) {
       count = 0;
       windowStart = Date.now();
     }
-    if (++count > 18) return ws.close();
+    if (++count > 24) return ws.close();
     let m;
     try {
       m = JSON.parse(data);
@@ -392,6 +594,7 @@ hub.on("connection", (ws) => {
             : 7,
         stage: "lobby",
         seats: Array(4).fill(null),
+        hostToken: null,
         round: 0,
         hakem: 0,
         hakemDraw: [],
@@ -412,25 +615,38 @@ hub.on("connection", (ws) => {
     }
     if (!g) return reject("اتاق پیدا نشد");
     let i;
+    let reconnected = false;
     if (m.token) {
       i = g.seats.findIndex((x) => x && x.token === m.token);
       if (i < 0) return reject("نشست منقضی شده است");
       g.seats[i].ws?.close();
+      g.seats[i].botControl = false;
+      reconnected = g.stage !== "lobby";
     } else {
       i = g.seats.indexOf(null);
       if (i < 0 || g.stage !== "lobby") return reject("اتاق پر است");
       if (g.seats.some((p) => p?.name === m.name.trim()))
         return reject("نام تکراری است");
+      const token = randomBytes(24).toString("hex");
       g.seats[i] = {
         name: m.name.trim(),
         sent: 0,
-        token: randomBytes(24).toString("hex"),
+        token,
+        isBot: false,
+        botControl: false,
       };
+      if (!g.hostToken) g.hostToken = token;
     }
     ws.room = g;
     ws.i = i;
     g.seats[i].ws = ws;
     send(ws, { type: "joined", token: g.seats[i].token, code: g.code });
+    if (reconnected) {
+      broadcast(g, {
+        type: "notice",
+        text: `«${g.seats[i].name}» دوباره متصل شد`,
+      });
+    }
     update(g);
   });
 });
@@ -445,10 +661,10 @@ setInterval(() => {
     ws.ping();
   }
   for (const [code, g] of rooms)
-    if (!g.seats.some((p) => p?.ws) && Date.now() - g.touch > 900000)
+    if (!hasConnectedHuman(g) && Date.now() - g.touch > 900000)
       rooms.delete(code);
-}, 15000).unref();
+}, 12000).unref();
 
 server.listen(Number(process.env.PORT || 8080), "0.0.0.0", () =>
-  console.log("EAD Hokm V1.4 http://127.0.0.1:" + server.address().port),
+  console.log("EAD Hokm V1.5 http://127.0.0.1:" + server.address().port),
 );

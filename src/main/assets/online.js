@@ -1,10 +1,15 @@
-// EAD Hokm V1.4 — local seats always rotate so that this player is south.
+// EAD Hokm V1.5 — local seats always rotate so that this player is south.
 let session = null,
   snapshot = null,
   socket = null,
   hostInfo = null,
   retry,
   toastTimer,
+  pingTimer,
+  syncWatchTimer,
+  lastServerMsg = 0,
+  reconnectDelay = 1200,
+  waitingDisconnected = new Set(),
   chatLines = [],
   cutCount = null;
 const quick = [
@@ -46,7 +51,7 @@ function toast(text, stay = false) {
   clearTimeout(toastTimer);
   $("notice").textContent = text;
   if (!stay)
-    toastTimer = setTimeout(() => ($("notice").textContent = ""), 2400);
+    toastTimer = setTimeout(() => ($("notice").textContent = ""), 2600);
 }
 function exitApp() {
   if (hostInfo && window.EADAndroid?.stopHost) {
@@ -83,7 +88,7 @@ function home() {
   popup(
     `<div class="logo">♛</div>` +
       `<h1>میز زمرد • حکم</h1>` +
-      `<div class="ver-pill" dir="ltr">EAD · Hokm V1.4</div>` +
+      `<div class="ver-pill" dir="ltr">EAD · Hokm V1.5</div>` +
       `<input id="nick" placeholder="نام شما" maxlength="16" value="${escapeText(saved("hokm_nick") || saved("nick"))}">` +
       `<button class="gold btn-full" onclick="saveNick();start()">شروع بازی آفلاین</button>` +
       `<div class="menu-grid">` +
@@ -149,122 +154,134 @@ window.onRoomsFound = function (list) {
   el.innerHTML = list
     .map(
       (r) =>
-        `<div style="margin:6px 0">${btn(
-          `اتاق ${n(r.code)} · ${escapeText(r.name)} (پیوستن)`,
-          `joinDiscovered('${escapeText(r.url)}','${escapeText(r.code)}')`,
+        `<div style="margin:6px 0">` +
+        btn(
+          `اتصال به میز ${escapeText(r.host)} (${escapeText(r.ip)})`,
+          `joinDiscovered('${escapeText(r.ip)}',${Number(r.port) || 8080})`,
           true,
-        )}</div>`,
+        ) +
+        `</div>`,
     )
     .join("");
 };
-function joinDiscovered(url, code) {
+function joinDiscovered(ip, port) {
   saveNick();
   const nick = saved("hokm_nick") || saved("nick");
-  if (!nick) return;
-  save("hokm_lan", url);
+  if (!nick) {
+    if ($("err")) $("err").textContent = "ابتدا نام خود را وارد کنید";
+    return;
+  }
+  const code = ($("code")?.value || "").replace(/\D/g, "");
+  if (code.length !== 6) {
+    if ($("err")) $("err").textContent = "کد ۶ رقمی اتاق را از میزبان بگیرید و وارد کنید";
+    return;
+  }
+  save("hokm_lan", `http://${ip}:${port}`);
   session = {
     name: nick,
     code,
-    url: url.replace(/^http/, "ws") + "/room",
+    url: `ws://${ip}:${port}/room`,
   };
   connect();
 }
 function copyHostUrl() {
-  const u = hostInfo?.url || saved("hokm_lan");
-  if (!u) return;
-  if (window.EADAndroid?.copyText) EADAndroid.copyText(u);
-  else navigator.clipboard?.writeText(u).catch(() => {});
-  toast("آدرس کپی شد: " + u);
-}
-function setupRoom(lan) {
-  saveNick();
-  const nick = saved("hokm_nick") || saved("nick");
-  if (!nick) return $("nick")?.focus();
-  let url =
-    location.protocol === (lan ? "http:" : "https:")
-      ? location.origin
-      : saved(lan ? "hokm_lan" : "hokm_web") || (lan ? "" : "https://ead-hokm.onrender.com");
-  if (lan && hasNativeHost()) {
-    const ipHint = (() => {
-      try {
-        return EADAndroid.getLocalIp() + ":8080";
-      } catch {
-        return "192.168.43.1:8080";
-      }
-    })();
-    popup(
-      `<h2>هات‌اسپات · حکم V1.4</h2>` +
-        `<p>بدون نیاز به ترماکس! هات‌اسپات یا وای‌فای مشترک را روشن کنید:</p>` +
-        btn("ساخت اتاق روی این گوشی", "startLocalHost()", true) +
-        `<hr><b>اتاق‌های اطراف</b><div id=rooms></div>` +
-        btn("جستجوی دوباره", "scanRooms()") +
-        `<details style="margin-top:8px"><summary>ورود دستی با آدرس و کد</summary>` +
-        `<input dir=ltr id=host placeholder="${escapeText(ipHint)}" value="${escapeText(url || ipHint)}">` +
-        `<input id=code placeholder="کد شش‌رقمی اتاق" inputmode=numeric maxlength=6>` +
-        btn("پیوستن دستی", "joinRoom(true,false)", true) +
-        `</details>` +
-        `<br>${btn("بازگشت", "home()")}<p id=err></p>`,
-      "setup",
-    );
-    scanRooms();
-    return;
+  if (!hostInfo?.url) return;
+  try {
+    navigator.clipboard?.writeText(hostInfo.url);
+    toast("آدرس کپی شد");
+  } catch {
+    toast(hostInfo.url);
   }
+}
+function setupRoom(lan = false) {
+  saveNick();
+  let defaultUrl = saved("hokm_server");
+  if (lan) defaultUrl = saved("hokm_lan") || "http://192.168.43.1:8080";
+  else if (!defaultUrl)
+    defaultUrl =
+      location.protocol.startsWith("http") && location.host
+        ? location.origin
+        : "https://ead-game-hokm.onrender.com";
+  const nativeLan = lan && hasNativeHost();
   popup(
-    `<h2>${lan ? "هات‌اسپات" : "آنلاین"} · حکم V1.4</h2>` +
-      `<p>${lan ? "میزبان سرور را اجرا کند. بقیه به وای‌فای او وصل شوند و آدرس را وارد کنند." : "آدرس HTTPS سرور مشترک حکم را وارد کنید."}</p>` +
-      `<input dir=ltr id=host placeholder="${lan ? "192.168.43.1:8080" : "https://…"}" value="${escapeText(url)}">` +
-      `${lan ? btn("این گوشی میزبان است", "$('host').value='127.0.0.1:8080'") : ""}` +
-      `${btn("ساخت اتاق", `joinRoom(${lan},true)`, true)}` +
-      `<hr><input id=code placeholder="کد شش‌رقمی اتاق" inputmode=numeric maxlength=6>` +
-      `${btn("پیوستن", `joinRoom(${lan},false)`, true) + btn("بازگشت", "home()")}<p id=err></p>`,
+    `<b>${lan ? "بازی هات‌اسپات (شبکه محلی)" : "بازی آنلاین"}</b>` +
+      `<input id="nick" placeholder="نام شما" maxlength="16" value="${escapeText(saved("hokm_nick") || saved("nick"))}">` +
+      (nativeLan
+        ? `<div class="target-row"><span>تعداد دست مسابقه:</span><input id="targetIn" type="number" min="1" max="21" value="${targetRounds()}"></div>` +
+          btn("ساخت اتاق (میزبان همین گوشی)", "startLocalHost()", true) +
+          `<hr style="opacity:.2;margin:10px 0">` +
+          `<input id="code" dir="ltr" placeholder="کد ۶ رقمی اتاق میزبان" maxlength="6">` +
+          `<div id="rooms"><p>برای پیوستن به میزبان، جستجو را بزنید:</p></div>` +
+          btn("جستجوی اتاق در هات‌اسپات", "scanRooms()") +
+          `<details style="margin-top:8px"><summary style="cursor:pointer;opacity:.8">اتصال دستی با IP</summary><input id="url" dir="ltr" placeholder="http://192.168.43.1:8080" value="${escapeText(defaultUrl)}">${btn("ورود دستی", "enter(false,true)")}</details>`
+        : `<input id="url" dir="ltr" placeholder="${lan ? "آدرس میزبان، مثل http://192.168.43.1:8080" : "آدرس سرور آنلاین"}" value="${escapeText(defaultUrl)}">` +
+          `<div class="target-row"><span>تعداد دست مسابقه:</span><input id="targetIn" type="number" min="1" max="21" value="${targetRounds()}"></div>` +
+          `<input id="code" dir="ltr" placeholder="کد ۶ رقمی اتاق (برای پیوستن)" maxlength="6">` +
+          btn("ساخت اتاق جدید", `enter(true,${lan})`, true) +
+          btn("ورود به اتاق", `enter(false,${lan})`)) +
+      `<p id="err"></p>` +
+      btn("بازگشت", "home()"),
     "setup",
   );
+  if (nativeLan) setTimeout(scanRooms, 200);
 }
-function joinRoom(lan, create) {
-  let code = create
-    ? ""
-    : $("code")
-        .value.trim()
-        .replace(/[۰-۹]/g, (c) => "۰۱۲۳۴۵۶۷۸۹".indexOf(c));
-  if (!create && !/^\d{6}$/.test(code))
-    return ($("err").textContent = "کد شش‌رقمی را وارد کنید");
-  let url;
-  try {
-    let raw = $("host").value.trim();
-    url = new URL(
-      (raw.includes("://") ? "" : lan ? "http://" : "https://") + raw,
-    );
-    if (
-      url.username ||
-      url.password ||
-      url.protocol !== (lan ? "http:" : "https:")
-    )
-      throw Error();
-    if (lan) {
-      if (
-        !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)\d+/.test(
-          url.hostname,
-        ) ||
-        !/^\d+\.\d+\.\d+\.\d+$/.test(url.hostname)
-      )
-        throw Error();
-      if (!url.port) url.port = "8080";
-    }
-  } catch {
-    return ($("err").textContent = "آدرس معتبر وارد کنید");
+function socketUrl(raw) {
+  let u = raw.trim();
+  if (!/^https?:|^wss?:/i.test(u))
+    u = (/^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(u)
+      ? "http://"
+      : "https://") + u;
+  u = u.replace(/^http/i, "ws").replace(/\/+$/, "");
+  return u.endsWith("/room") ? u : u + "/room";
+}
+function enter(create, lan) {
+  let name = $("nick").value.trim(),
+    code = ($("code")?.value || "").replace(/\D/g, ""),
+    raw = $("url").value.trim();
+  const tEl = $("targetIn");
+  if (tEl) {
+    const tv = Math.max(1, Math.min(21, parseInt(tEl.value, 10) || 7));
+    customTarget = tv;
+    save("hokm_target", String(tv));
   }
-  save(lan ? "hokm_lan" : "hokm_web", url.origin);
-  session = {
-    name: saved("hokm_nick") || saved("nick"),
-    code,
-    url: url.origin.replace(/^http/, "ws") + "/room",
-  };
+  if (!name || !raw) return ($("err").textContent = "نام و آدرس سرور لازم است");
+  if (!create && code.length !== 6)
+    return ($("err").textContent = "کد اتاق ۶ رقمی است");
+  save("hokm_nick", name);
+  save("nick", name);
+  save(lan ? "hokm_lan" : "hokm_server", raw);
+  session = { name, code: create ? "" : code, url: socketUrl(raw) };
   connect();
 }
+function stopHeartbeat() {
+  clearInterval(pingTimer);
+  pingTimer = null;
+  clearTimeout(syncWatchTimer);
+  syncWatchTimer = null;
+}
+function startHeartbeat(ws) {
+  stopHeartbeat();
+  lastServerMsg = Date.now();
+  pingTimer = setInterval(() => {
+    if (ws !== socket || !session) return stopHeartbeat();
+    if (ws.readyState !== 1) return;
+    if (Date.now() - lastServerMsg > 12000) {
+      toast("اتصال ضعیف شد؛ بازیابی خودکار…", true);
+      try { ws.close(); } catch {}
+      return;
+    }
+    try {
+      ws.send(JSON.stringify({ kind: "ping" }));
+    } catch {
+      try { ws.close(); } catch {}
+    }
+  }, 5000);
+}
 function connect() {
-  if (!session) return;
   clearTimeout(retry);
-  if (!snapshot) popup("اتصال به میز…<br>" + btn("لغو", "leave()"), "room");
+  stopHeartbeat();
+  if (!session) return;
+  if (!snapshot) popup("در حال اتصال به سرور…" + btn("لغو", "leave()"), "connecting");
   let ws;
   try {
     ws = socket = new WebSocket(session.url);
@@ -274,10 +291,14 @@ function connect() {
     );
   }
   const timeout = setTimeout(() => {
-    if (ws === socket && ws.readyState !== 1) ws.close();
-  }, 14000);
+    if (ws === socket && ws.readyState !== 1) {
+      try { ws.close(); } catch {}
+    }
+  }, 12000);
   ws.onopen = () => {
     clearTimeout(timeout);
+    reconnectDelay = 1200;
+    startHeartbeat(ws);
     if (ws === socket)
       ws.send(
         JSON.stringify({
@@ -291,11 +312,23 @@ function connect() {
   };
   ws.onmessage = (e) => {
     if (ws !== socket) return;
-    let data = JSON.parse(e.data);
+    lastServerMsg = Date.now();
+    let data;
+    try {
+      data = JSON.parse(e.data);
+    } catch {
+      return;
+    }
+    if (!data || typeof data !== "object") return;
+    if (data.type === "pong") return;
     if (data.type === "joined") {
       session.token = data.token;
       session.code = data.code;
       toast("");
+      return;
+    }
+    if (data.type === "notice") {
+      if (data.text) toast(data.text);
       return;
     }
     if (data.type === "error") return failed(data.text);
@@ -304,14 +337,36 @@ function connect() {
   };
   ws.onclose = () => {
     clearTimeout(timeout);
+    stopHeartbeat();
     if (ws !== socket || !session) return;
     if (!session.token)
       return failed("اتصال برقرار نشد. آدرس و وضعیت سرور را بررسی کنید.");
-    toast("اتصال قطع شد؛ تلاش دوباره…", true);
-    retry = setTimeout(connect, 1800);
+    toast("اتصال قطع شد؛ تلاش خودکار برای اتصال مجدد…", true);
+    const delay = reconnectDelay;
+    reconnectDelay = Math.min(5000, Math.round(reconnectDelay * 1.4));
+    retry = setTimeout(connect, delay);
   };
 }
+window.addEventListener("online", () => {
+  if (!session) return;
+  if (!socket || socket.readyState !== 1) {
+    reconnectDelay = 1000;
+    connect();
+  } else {
+    sendMove("sync");
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !session) return;
+  if (!socket || socket.readyState !== 1) {
+    reconnectDelay = 1000;
+    connect();
+  } else {
+    sendMove("sync");
+  }
+});
 function failed(text) {
+  stopHeartbeat();
   socket?.close();
   socket = null;
   session = null;
@@ -319,13 +374,35 @@ function failed(text) {
   popup(`<p>${escapeText(text)}</p>` + btn("بازگشت", "forceLeave()", true), "failed");
 }
 function sendMove(kind, more = {}) {
-  if (socket?.readyState === 1)
-    socket.send(JSON.stringify({ kind, rev: snapshot?.rev, ...more }));
-  else toast("در حال اتصال…");
+  if (socket?.readyState === 1) {
+    const prevRev = snapshot?.rev;
+    try {
+      socket.send(JSON.stringify({ kind, rev: prevRev, ...more }));
+    } catch {
+      toast("خطا در ارسال؛ تلاش مجدد…");
+      try { socket.close(); } catch {}
+      return;
+    }
+    if (kind === "play" || kind === "trump") {
+      clearTimeout(syncWatchTimer);
+      syncWatchTimer = setTimeout(() => {
+        if (session && socket?.readyState === 1 && snapshot?.rev === prevRev) {
+          try {
+            socket.send(JSON.stringify({ kind: "sync" }));
+          } catch {}
+        }
+      }, 2500);
+    }
+  } else {
+    toast("در حال اتصال مجدد…");
+    if (session && (!socket || socket.readyState > 1)) connect();
+  }
 }
 function forceLeave() {
   clearTimeout(retry);
   clearTimeout(timer);
+  stopHeartbeat();
+  waitingDisconnected.clear();
   const ws = socket;
   socket = null;
   session = null;
@@ -350,39 +427,98 @@ function leave() {
   if (!snapshot || snapshot.stage === "lobby" || snapshot.stage === "end") {
     return forceLeave();
   }
-  ask("خروج شما میز را برای همه می‌بندد. خارج می‌شوید؟", "forceLeave()", "resume()");
+  ask("در صورت خروج، ربات جای شما را در میز می‌گیرد. خارج می‌شوید؟", "forceLeave()", "resume()");
+}
+function swapSeat(a, b) {
+  if (!snapshot || snapshot.stage !== "lobby") return;
+  if (snapshot.me !== (snapshot.hostSeat ?? 0)) return;
+  sendMove("swap", { a, b });
 }
 function confirmLobby() {
   if (!snapshot) return;
+  const isHost = snapshot.me === (snapshot.hostSeat ?? 0);
   if (snapshot.present.every(Boolean)) {
-    if (snapshot.me === 0) sendMove("begin");
+    if (isHost) sendMove("begin", { fillBots: false });
     else toast("منتظر شروع بازی توسط میزبان…");
     return;
   }
-  toast("اتاق تأیید شد؛ منتظر پیوستن بقیه بازیکنان…");
+  if (!isHost) {
+    toast("منتظر تأیید و شروع بازی توسط میزبان…");
+    return;
+  }
+  lobbyBotConfirm();
+}
+function lobbyBotConfirm() {
+  if (!snapshot || snapshot.stage !== "lobby") return;
+  const d = snapshot;
+  const emptyCount = d.people.filter((x) => !x).length;
+  const rows = d.people
+    .map((x, i) => {
+      const team = i % 2 === 0 ? "تیم الف" : "تیم ب";
+      const label = x ? `${escapeText(x)}${i === d.me ? " (شما)" : ""}` : "🤖 ربات (جایگزین صندلی خالی)";
+      return `<p style="margin:4px 0">${n(i + 1)} · ${label} <small style="opacity:.75">(${team})</small></p>`;
+    })
+    .join("");
+  popup(
+    `<b>شروع بازی با ربات</b>` +
+      `<p>تعداد ${n(emptyCount)} صندلی خالی است. در صورت تأیید، صندلی‌های خالی با ربات تکمیل شده و بازی بلافاصله شروع می‌شود.</p>` +
+      `<div style="margin:8px 0">${rows}</div>` +
+      `<p style="font-size:12px;opacity:.8">صندلی‌های ۱ و ۳ هم‌تیمی و صندلی‌های ۲ و ۴ هم‌تیمی هستند.</p>` +
+      btn("تأیید و شروع با ربات", "sendMove('begin',{fillBots:true})", true) +
+      btn("بازگشت به اتاق (تغییر چیدمان / انتظار)", "roomMenu()"),
+    "room",
+  );
+}
+function openDisconnectPrompt(seatIdx) {
+  if (!snapshot || snapshot.stage === "lobby") return;
+  const name = snapshot.people?.[seatIdx] || `بازیکن ${n(seatIdx + 1)}`;
+  popup(
+    `<b>قطع اتصال بازیکن</b>` +
+      `<p>اتصال <b>${escapeText(name)}</b> قطع شده است.</p>` +
+      `<p>می‌خواهید تا زمان اتصال مجدد، ربات به جای او بازی کند یا منتظر اتصال بمانید؟</p>` +
+      btn("ادامه با ربات تا اتصال مجدد", `chooseBotTakeover(${seatIdx})`, true) +
+      btn("انتظار برای اتصال مجدد", `chooseWaitReconnect(${seatIdx})`),
+    "disconnect",
+  );
+}
+function chooseBotTakeover(seatIdx) {
+  waitingDisconnected.delete(seatIdx);
+  sendMove("setBot", { seat: seatIdx, enable: true });
+  resume();
+}
+function chooseWaitReconnect(seatIdx) {
+  waitingDisconnected.add(seatIdx);
+  toast("در انتظار اتصال مجدد بازیکن… (از منوی میز می‌توانید ربات را فعال کنید)", true);
+  resume();
 }
 function roomMenu() {
   if (!snapshot) return popup("اتصال…" + btn("لغو", "leave()"), "room");
   const d = snapshot;
-  let html = `<b>اتاق ${n(d.code)} · حکم تا ${n(d.target || targetRounds())} دست · V1.4</b><br>`;
+  const isHost = d.me === (d.hostSeat ?? 0);
+  let html = `<b>اتاق ${n(d.code)} · حکم تا ${n(d.target || targetRounds())} دست · V1.5</b><br>`;
   const all = d.present.every(Boolean);
   if (d.stage === "lobby") {
     if (hostInfo?.url) {
       html += `<p dir=ltr style="margin:6px 0"><b>${escapeText(hostInfo.url)}</b></p>` + btn("کپی آدرس برای مرورگر مهمان", "copyHostUrl()");
     }
-    html +=
-      `<p>صندلی‌های روبه‌رو یارند: ۱ و ۳، ۲ و ۴</p>` +
-      d.people
-        .map(
-          (x, i) =>
-            `<p>${n(i + 1)} · ${x ? escapeText(x) : "صندلی خالی"} ${i === d.me ? "(شما)" : ""} ${d.present[i] ? "🟢" : "○"}</p>`,
-        )
-        .join("");
+    html += `<p>صندلی‌های روبه‌رو یارند: ۱ و ۳ (تیم الف) · ۲ و ۴ (تیم ب)</p>`;
+    html += d.people
+      .map((x, i) => {
+        const up = isHost && i > 0 ? `<button class="gold-muted" style="padding:2px 8px;margin:0 2px;font-size:12px" onclick="swapSeat(${i},${i - 1})">↑</button>` : "";
+        const dn = isHost && i < 3 ? `<button class="gold-muted" style="padding:2px 8px;margin:0 2px;font-size:12px" onclick="swapSeat(${i},${i + 1})">↓</button>` : "";
+        const team = i % 2 === 0 ? "الف" : "ب";
+        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin:5px 0;padding:4px 8px;border-radius:8px;background:rgba(255,255,255,.06)">` +
+          `<span>${n(i + 1)} (${team}) · ${x ? escapeText(x) : "صندلی خالی"} ${i === d.me ? "(شما)" : ""} ${d.present[i] ? "🟢" : "○"}</span>` +
+          `<span>${up}${dn}</span></div>`;
+      })
+      .join("");
     html += all
-      ? d.me === 0
-        ? btn("شروع بازی", "sendMove('begin')", true)
-        : "منتظر شروع توسط میزبان"
-      : "برای شروع هر چهار نفر باید وصل باشند";
+      ? isHost
+        ? btn("شروع بازی", "sendMove('begin',{fillBots:false})", true)
+        : "<p>منتظر شروع بازی توسط میزبان…</p>"
+      : isHost
+        ? "<p>می‌توانید چیدمان صندلی‌ها را تغییر دهید یا با «تأیید و ادامه» بازی را با ربات شروع کنید.</p>"
+        : "<p>منتظر پیوستن بقیه یا شروع توسط میزبان…</p>";
   } else if (d.stage === "end") {
     html +=
       `<h2>${d.over ? (rounds[0] > rounds[1] ? "پیروز مسابقه شدید!" : "حریف برنده شد") : "پایان دست " + n(round)}</h2>` +
@@ -392,11 +528,26 @@ function roomMenu() {
         ? "در انتظار بقیه"
         : btn(d.over ? "بازی مجدد" : "دست بعدی", "sendMove('next')", true));
   } else {
+    const discSeats = [];
+    for (let k = 0; k < 4; k++) {
+      if (!d.present[k] && !(d.isBot?.[k]) && !(d.botControl?.[k])) {
+        discSeats.push(k);
+      }
+    }
+    if (discSeats.length) {
+      html += discSeats
+        .map(
+          (k) =>
+            `<p>اتصال <b>${escapeText(d.people[k] || "بازیکن")}</b> قطع است:</p>` +
+            btn(`ادامه با ربات جای ${escapeText(d.people[k] || "بازیکن")}`, `chooseBotTakeover(${k})`, true),
+        )
+        .join("");
+    }
     html += btn("ادامه", "resume()", true);
   }
   const secondBtn =
     d.stage === "lobby"
-      ? all && d.me === 0
+      ? all && isHost
         ? ""
         : btn("تأیید و ادامه", "confirmLobby()", true)
       : canChatNow()
@@ -458,7 +609,11 @@ function closeChat() {
 }
 function sync(d) {
   let old = snapshot;
+  if (old && old.code === d.code && d.stage !== "lobby" && typeof d.rev === "number" && typeof old.rev === "number" && d.rev < old.rev) {
+    return;
+  }
   snapshot = d;
+  clearTimeout(syncWatchTimer);
   if (typeof d.target === "number" && d.target >= 1 && d.target <= 21)
     customTarget = d.target;
   updateChatBtn();
@@ -467,12 +622,29 @@ function sync(d) {
   if (cutCount !== null && d.cuts > cutCount) buzz();
   cutCount = d.cuts;
   if (d.stage === "lobby") {
+    waitingDisconnected.clear();
     if (!$("log") || !$("modal").open) roomMenu();
     return;
   }
-  d.people.forEach((x, i) => (names[rot(i)] = escapeText(x)));
-  if (!d.present.every(Boolean)) toast("توقف تا بازگشت هر چهار نفر", true);
-  else if (old?.present.some((x) => !x)) toast("هر چهار نفر متصل‌اند");
+  d.people.forEach((x, i) => {
+    const botTag = d.botControl?.[i] && !d.isBot?.[i] ? " 🤖" : "";
+    names[rot(i)] = escapeText((x || `بازیکن ${i + 1}`) + botTag);
+  });
+  let pausedSeat = -1;
+  for (let k = 0; k < 4; k++) {
+    const active = d.present[k] || d.isBot?.[k] || d.botControl?.[k];
+    if (active) {
+      waitingDisconnected.delete(k);
+    } else if (pausedSeat < 0) {
+      pausedSeat = k;
+    }
+  }
+  if (pausedSeat >= 0) {
+    const pName = d.people[pausedSeat] || `بازیکن ${n(pausedSeat + 1)}`;
+    toast(`اتصال ${pName} قطع است`, true);
+  } else if (old && old.present.some((x, k) => !x && !(old.isBot?.[k]) && !(old.botControl?.[k]))) {
+    toast("بازی ادامه دارد");
+  }
   clearTimeout(timer);
   hakem = rot(d.hakem);
   hakemWinner = rot(d.hakemWinner ?? -1);
@@ -533,6 +705,10 @@ function sync(d) {
         (trick.length ? " · خال " + suits[s(trick[0].c)] : " · یک کارت بازی کنید");
   }
   draw();
+  if (pausedSeat >= 0 && !waitingDisconnected.has(pausedSeat) && !$("log")) {
+    openDisconnectPrompt(pausedSeat);
+    return;
+  }
   if (
     stage === "end" &&
     (old?.stage !== "end" || !$("log") || !$("modal").open)
