@@ -1,4 +1,4 @@
-// EAD Hokm V1.0 — local seats always rotate so that this player is south.
+// EAD Hokm V1.3 — local seats always rotate so that this player is south.
 let session = null,
   snapshot = null,
   socket = null,
@@ -83,7 +83,7 @@ function home() {
   popup(
     `<div class="logo">♛</div>` +
       `<h1>میز زمرد • حکم</h1>` +
-      `<div class="ver-pill" dir="ltr">EAD · Hokm V1.0</div>` +
+      `<div class="ver-pill" dir="ltr">EAD · Hokm V1.3</div>` +
       `<input id="nick" placeholder="نام شما" maxlength="16" value="${escapeText(saved("hokm_nick") || saved("nick"))}">` +
       `<div class="menu-grid">` +
       `<button class="gold" onclick="setupRoom(false)">آنلاین</button>` +
@@ -192,7 +192,7 @@ function setupRoom(lan) {
       }
     })();
     popup(
-      `<h2>هات‌اسپات · حکم V1.0</h2>` +
+      `<h2>هات‌اسپات · حکم V1.3</h2>` +
         `<p>بدون نیاز به ترماکس! هات‌اسپات یا وای‌فای مشترک را روشن کنید:</p>` +
         btn("ساخت اتاق روی این گوشی", "startLocalHost()", true) +
         `<hr><b>اتاق‌های اطراف</b><div id=rooms></div>` +
@@ -208,7 +208,7 @@ function setupRoom(lan) {
     return;
   }
   popup(
-    `<h2>${lan ? "هات‌اسپات" : "آنلاین"} · حکم V1.0</h2>` +
+    `<h2>${lan ? "هات‌اسپات" : "آنلاین"} · حکم V1.3</h2>` +
       `<p>${lan ? "میزبان سرور را اجرا کند. بقیه به وای‌فای او وصل شوند و آدرس را وارد کنند." : "آدرس HTTPS سرور مشترک حکم را وارد کنید."}</p>` +
       `<input dir=ltr id=host placeholder="${lan ? "192.168.43.1:8080" : "https://…"}" value="${escapeText(url)}">` +
       `${lan ? btn("این گوشی میزبان است", "$('host').value='127.0.0.1:8080'") : ""}` +
@@ -366,7 +366,7 @@ function confirmLobby() {
 function roomMenu() {
   if (!snapshot) return popup("اتصال…" + btn("لغو", "leave()"));
   const d = snapshot;
-  let html = `<b>اتاق ${n(d.code)} · حکم تا ${n(d.target || targetRounds())} دست · V1.0</b><br>`;
+  let html = `<b>اتاق ${n(d.code)} · حکم تا ${n(d.target || targetRounds())} دست · V1.3</b><br>`;
   const all = d.present.every(Boolean);
   if (d.stage === "lobby") {
     if (hostInfo?.url) {

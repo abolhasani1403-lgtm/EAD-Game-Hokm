@@ -8,6 +8,6 @@ android {
         targetSdk 35
         def runNum = System.getenv('GITHUB_RUN_NUMBER')
         versionCode = (runNum && runNum.isInteger()) ? runNum.toInteger() : 1
-        versionName '1.2'
+        versionName '1.3'
     }
 }
