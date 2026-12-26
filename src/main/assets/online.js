@@ -340,6 +340,11 @@ function forceLeave() {
   }
   hostInfo = null;
   stage = "home";
+  $("modal").oncancel = (e) => {
+    e.preventDefault();
+    if (stage !== "home") resume();
+    else menu();
+  };
   updateChatBtn();
   home();
 }
@@ -488,7 +493,7 @@ function sync(d) {
     d.stage === "hakem" ||
     (old.stage === "end" && d.stage !== "end")
   )
-    $("modal").close();
+    closePopup();
   stage = d.stage;
   turn = rot(d.turn);
   trump = d.trump;

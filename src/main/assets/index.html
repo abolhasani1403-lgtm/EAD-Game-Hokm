@@ -769,6 +769,7 @@
     function popup(html) {
       const m = $("modal");
       if (!m) return;
+      m.style.removeProperty("display");
       m.innerHTML = html;
       try {
         if (!m.open) m.showModal();
@@ -833,7 +834,7 @@
     function resume() {
       if (session && (!snapshot || ["lobby", "end"].includes(snapshot.stage)))
         return roomMenu();
-      if ($("modal").open) $("modal").close();
+      closePopup();
       if (stage == "end") result();
     }
     function buildDeck() {
@@ -846,7 +847,7 @@
     }
     function start() {
       clearTimeout(timer);
-      if ($("modal").open) $("modal").close();
+      closePopup();
       rounds = [0, 0];
       records.length = 0;
       round = 0;
@@ -891,9 +892,7 @@
       later(step, 350);
     }
     function dealRound() {
-      if (typeof closePopup === 'function') closePopup();
-      const _ov = document.getElementById('modal') || document.getElementById('overlay') || document.querySelector('.modal,.overlay');
-      if (_ov) { _ov.classList.remove('show','open','active'); _ov.style.display = 'none'; }
+      closePopup();
       round++;
       stage = "deal5";
       hands = [[], [], [], []];
@@ -1016,7 +1015,7 @@
       tricks[turn % 2]++;
       msg = names[turn] + " این دور را برد!";
       draw();
-      setTimeout(() => {
+      later(() => {
         if (stage !== "collect") return;
         if (tricks[0] >= 7 || tricks[1] >= 7) {
           finish();
@@ -1083,7 +1082,7 @@
         card = Math.min(innerHeight * 0.14, innerWidth * 0.24) * 0.69,
         step = Math.min(card * 0.72, (w - card - 24) / Math.max(1, a.length - 1));
       box.className = a.length > 12 ? "wide" : "";
-      const _sig = a.join(',') + '|' + stage + '|' + turn + '|' + trump + '|' + (stage === "play" && turn === 0 ? legal().join(',') : '');
+      const _sig = a.join(',') + '|' + stage + '|' + turn + '|' + trump + '|' + Math.round(w) + '|' + (stage === "play" && turn === 0 ? legal().join(',') : '');
       if (box.dataset.sig === _sig) return;
       box.dataset.sig = _sig;
       box.innerHTML = a
