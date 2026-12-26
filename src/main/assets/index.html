@@ -661,7 +661,8 @@
     #actions button {
       pointer-events: auto;
     }
-  </style>
+  button:disabled, .btn-disabled { opacity: 0.48; cursor: not-allowed; pointer-events: none; filter: grayscale(0.4); }
+</style>
   <style>
     .tag.hakem::before { content: "♛ "; color: #ffcf5c; }
     .suit-row { display: flex; gap: 10px; justify-content: center; margin-top: 6px; }
@@ -725,7 +726,7 @@
       </button>
       <span id="points"></span>
     </footer>
-    <span id="ead">EAD · Hokm V1.5</span>
+    <span id="ead">EAD · Hokm V1.6</span>
     <button hidden id="chatBtn" onclick="chat()">💬</button>
     <div id="notice" role="status"></div>
   </main>

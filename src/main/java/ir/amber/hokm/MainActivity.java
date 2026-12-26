@@ -17,6 +17,11 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.window.OnBackInvokedDispatcher;
 import android.widget.FrameLayout;
+import android.net.DhcpInfo;
+import android.net.wifi.WifiManager;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -148,14 +153,93 @@ public class MainActivity extends Activity {
             if (discovering) return;
             discovering = true;
             new Thread(() -> {
-                JSONArray found = LocalServer.discoverRooms(1800);
-                final String js = "if(window.onRoomsFound)window.onRoomsFound(" + found.toString() + ");";
-                runOnUiThread(() -> {
-                    discovering = false;
-                    if (game != null) {
-                        game.evaluateJavascript(js, null);
+                WifiManager.MulticastLock multicastLock = null;
+                try {
+                    // Collect candidate IPs
+                    LinkedHashSet<String> candidates = new LinkedHashSet<>();
+
+                    try {
+                        WifiManager wifiManager = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                        if (wifiManager != null) {
+                            DhcpInfo dhcpInfo = wifiManager.getDhcpInfo();
+                            if (dhcpInfo != null) {
+                                // Gateway from DHCP (little-endian to IPv4)
+                                int gatewayInt = dhcpInfo.gateway;
+                                if (gatewayInt != 0) {
+                                    String gateway = String.format("%d.%d.%d.%d",
+                                        (gatewayInt & 0xFF),
+                                        (gatewayInt >> 8) & 0xFF,
+                                        (gatewayInt >> 16) & 0xFF,
+                                        (gatewayInt >> 24) & 0xFF);
+                                    candidates.add(gateway);
+                                }
+
+                                // Device IP subnet .1
+                                int deviceIp = dhcpInfo.ipAddress;
+                                if (deviceIp != 0) {
+                                    String ipStr = String.format("%d.%d.%d.%d",
+                                        (deviceIp & 0xFF),
+                                        (deviceIp >> 8) & 0xFF,
+                                        (deviceIp >> 16) & 0xFF,
+                                        (deviceIp >> 24) & 0xFF);
+                                    String[] parts = ipStr.split("\\.");
+                                    if (parts.length == 4) {
+                                        String subnet = parts[0] + "." + parts[1] + "." + parts[2] + ".1";
+                                        candidates.add(subnet);
+                                    }
+                                }
+                            }
+
+                            // Acquire MulticastLock
+                            try {
+                                multicastLock = wifiManager.createMulticastLock("hokm_disc");
+                                multicastLock.setReferenceCounted(false);
+                                multicastLock.acquire();
+                            } catch (Exception e) {
+                                // Ignore if not available
+                            }
+                        }
+                    } catch (Exception e) {
+                        // Ignore network errors
                     }
-                });
+
+                    // Add common Android hotspot gateways
+                    candidates.add("192.168.43.1");
+                    candidates.add("192.168.137.1");
+                    candidates.add("192.168.49.1");
+                    candidates.add("192.168.1.1");
+                    candidates.add("192.168.0.1");
+                    candidates.add("10.0.0.1");
+
+                    // Call hybrid discovery
+                    String json = LocalServer.discoverRoomsHybrid(new ArrayList<>(candidates), 2200);
+                    if (json == null || json.isEmpty()) {
+                        json = "[]";
+                    }
+
+                    // Post to UI thread
+                    final String jsonResult = json;
+                    runOnUiThread(() -> {
+                        discovering = false;
+                        if (game != null) {
+                            game.evaluateJavascript("window.onRoomsFound && window.onRoomsFound(" + jsonResult + ")", null);
+                        }
+                    });
+                } catch (Exception e) {
+                    discovering = false;
+                    runOnUiThread(() -> {
+                        if (game != null) {
+                            game.evaluateJavascript("window.onRoomsFound && window.onRoomsFound([])", null);
+                        }
+                    });
+                } finally {
+                    if (multicastLock != null && multicastLock.isHeld()) {
+                        try {
+                            multicastLock.release();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
             }, "Hokm-Discovery").start();
         }
     }

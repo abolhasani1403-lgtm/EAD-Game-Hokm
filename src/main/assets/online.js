@@ -1,4 +1,4 @@
-// EAD Hokm V1.5 — local seats always rotate so that this player is south.
+// EAD Hokm V1.6 — local seats always rotate so that this player is south.
 let session = null,
   snapshot = null,
   socket = null,
@@ -85,15 +85,16 @@ function updateChatBtn() {
     : "پیام فقط بین دست‌ها یا بعد از مشخص شدن برنده مجاز است";
 }
 function home() {
+  hotspotStep = 0;
   popup(
     `<div class="logo">♛</div>` +
       `<h1>میز زمرد • حکم</h1>` +
-      `<div class="ver-pill" dir="ltr">EAD · Hokm V1.5</div>` +
+      `<div class="ver-pill" dir="ltr">EAD · Hokm V1.6</div>` +
       `<input id="nick" placeholder="نام شما" maxlength="16" value="${escapeText(saved("hokm_nick") || saved("nick"))}">` +
       `<button class="gold btn-full" onclick="saveNick();start()">شروع بازی آفلاین</button>` +
       `<div class="menu-grid">` +
-      `<button class="gold" onclick="setupRoom(false)">آنلاین</button>` +
-      `<button class="gold" onclick="setupRoom(true)">هات‌اسپات</button>` +
+      `<button class="gold btn-disabled" disabled aria-disabled="true">آنلاین (به‌زودی)</button>` +
+      `<button class="gold" onclick="saveNick();hotspotChoice()">هات‌اسپات</button>` +
       `</div>` +
       `<button class="gold-muted btn-full" style="margin-top:0 !important" onclick="ask('آیا می‌خواهید از برنامه خارج شوید؟','exitApp()','home()')">خروج از برنامه</button>`,
     "home",
@@ -127,104 +128,55 @@ function startLocalHost() {
   }
   hostInfo = res;
   save("hokm_lan", res.url);
+  hotspotStep = 0;
   session = {
     name: nick,
     code: "",
+    create: true,
     url: "ws://127.0.0.1:" + (res.port || 8080) + "/room",
   };
   connect();
 }
+let hotspotStep = 0;
+function hotspotChoice() {
+  hotspotStep=1;
+  popup(`<b>بازی با هات‌اسپات</b>` + btn("میزبان (ساخت اتاق)","hostScreen()",true) + btn("مهمان (اتصال به اتاق)","guestScreen()",true) + btn("بازگشت","home()"),"hotspot-choice");
+}
+function hostScreen() {
+  hotspotStep=2;
+  popup(`<b>میزبان هات‌اسپات</b><p>هات‌اسپات اندروید را روشن کنید، سپس اتاق را بسازید.</p>` +
+    `<div class="target-row"><span>تعداد دست مسابقه:</span><select id="targetIn">${[1,3,5,7,9,11,13,15,17,19,21].map(v=>`<option value="${v}" ${v===targetRounds()?"selected":""}>${v}</option>`).join("")}</select></div><p id="err"></p>` +
+    btn("شروع میزبانی و ورود به اتاق","startHotspotHost()",true)+btn("بازگشت","hotspotChoice()"),"hotspot-host");
+}
+function startHotspotHost() {
+  const t=Number($("targetIn")?.value)||7; customTarget=Math.max(1,Math.min(21,t)); save("hokm_target",String(customTarget)); startLocalHost();
+}
+function guestScreen() {
+  hotspotStep=3;
+  popup(`<b>پیوستن به اتاق</b><p>به وای‌فای هات‌اسپات میزبان وصل شوید؛ اتاق‌های پیدا شده در فهرست نمایش داده می‌شوند.</p><div id="rooms"><p>در حال جستجوی اتاق‌ها…</p></div>`+btn("جستجوی مجدد","scanRooms()")+btn("بازگشت","hotspotChoice()"),"hotspot-guest");
+  setTimeout(scanRooms,150);
+}
 function scanRooms() {
-  if (!hasNativeHost()) return;
-  const el = $("rooms");
-  if (el) el.innerHTML = "<p>در حال جستجوی اتاق در هات‌اسپات…</p>";
-  try {
-    EADAndroid.discoverRooms();
-  } catch {
-    if (el) el.innerHTML = "<p>جستجوی خودکار در دسترس نیست.</p>";
-  }
+  if(!hasNativeHost()){const el=$("rooms");if(el)el.innerHTML="<p>جستجوی اتاق در این دستگاه در دسترس نیست.</p>";return;}
+  const el=$("rooms");if(el)el.innerHTML="<p>در حال جستجوی اتاق‌ها…</p>";
+  try{EADAndroid.discoverRooms();}catch{if(el)el.innerHTML="<p>جستجو انجام نشد؛ دوباره تلاش کنید.</p>";}
 }
-window.onRoomsFound = function (list) {
-  const el = $("rooms");
-  if (!el) return;
-  if (!list || !list.length) {
-    el.innerHTML = "<p>اتاقی پیدا نشد. مطمئن شوید میزبان اتاق ساخته و به یک هات‌اسپات وصلید.</p>";
-    return;
-  }
-  el.innerHTML = list
-    .map(
-      (r) =>
-        `<div style="margin:6px 0">` +
-        btn(
-          `اتصال به میز ${escapeText(r.host)} (${escapeText(r.ip)})`,
-          `joinDiscovered('${escapeText(r.ip)}',${Number(r.port) || 8080})`,
-          true,
-        ) +
-        `</div>`,
-    )
-    .join("");
+window.onRoomsFound=function(list){
+  const el=$("rooms");if(!el)return;
+  if(!list||!list.length){el.innerHTML="<p>اتاقی پیدا نشد. اتصال وای‌فای به هات‌اسپات میزبان را بررسی کنید.</p>";return;}
+  el.innerHTML=list.map(r=>{const ip=String(r.ip||"");const port=Number(r.port)||8080;
+    const info=[r.target?`هدف: ${escapeText(r.target)} دست`:"",r.players!=null?`بازیکنان: ${escapeText(r.players)}`:""].filter(Boolean).join(" · ");
+    return `<div style="margin:8px 0">${btn(`${escapeText(r.host||r.name||"میزبان")} ${info?`(${info})`:""}`,`joinDiscovered('${escapeText(ip)}',${port},'${escapeText(r.code||"")}')`,true)}</div>`;}).join("");
 };
-function joinDiscovered(ip, port) {
-  saveNick();
-  const nick = saved("hokm_nick") || saved("nick");
-  if (!nick) {
-    if ($("err")) $("err").textContent = "ابتدا نام خود را وارد کنید";
-    return;
-  }
-  const code = ($("code")?.value || "").replace(/\D/g, "");
-  if (code.length !== 6) {
-    if ($("err")) $("err").textContent = "کد ۶ رقمی اتاق را از میزبان بگیرید و وارد کنید";
-    return;
-  }
-  save("hokm_lan", `http://${ip}:${port}`);
-  session = {
-    name: nick,
-    code,
-    url: `ws://${ip}:${port}/room`,
-  };
-  connect();
+function joinDiscovered(ip,port,discoveredCode=""){
+  saveNick();const nick=saved("hokm_nick")||saved("nick")||"مهمان";
+  save("hokm_nick",nick);save("nick",nick);
+  const code=String(discoveredCode||"").replace(/\D/g,"");save("hokm_lan",`http://${ip}:${port}`);
+  hotspotStep=0;
+  session={name:nick,code,url:`ws://${ip}:${port}/room`};connect();
 }
-function copyHostUrl() {
-  if (!hostInfo?.url) return;
-  try {
-    navigator.clipboard?.writeText(hostInfo.url);
-    toast("آدرس کپی شد");
-  } catch {
-    toast(hostInfo.url);
-  }
-}
-function setupRoom(lan = false) {
-  saveNick();
-  let defaultUrl = saved("hokm_server");
-  if (lan) defaultUrl = saved("hokm_lan") || "http://192.168.43.1:8080";
-  else if (!defaultUrl)
-    defaultUrl =
-      location.protocol.startsWith("http") && location.host
-        ? location.origin
-        : "https://ead-game-hokm.onrender.com";
-  const nativeLan = lan && hasNativeHost();
-  popup(
-    `<b>${lan ? "بازی هات‌اسپات (شبکه محلی)" : "بازی آنلاین"}</b>` +
-      `<input id="nick" placeholder="نام شما" maxlength="16" value="${escapeText(saved("hokm_nick") || saved("nick"))}">` +
-      (nativeLan
-        ? `<div class="target-row"><span>تعداد دست مسابقه:</span><input id="targetIn" type="number" min="1" max="21" value="${targetRounds()}"></div>` +
-          btn("ساخت اتاق (میزبان همین گوشی)", "startLocalHost()", true) +
-          `<hr style="opacity:.2;margin:10px 0">` +
-          `<input id="code" dir="ltr" placeholder="کد ۶ رقمی اتاق میزبان" maxlength="6">` +
-          `<div id="rooms"><p>برای پیوستن به میزبان، جستجو را بزنید:</p></div>` +
-          btn("جستجوی اتاق در هات‌اسپات", "scanRooms()") +
-          `<details style="margin-top:8px"><summary style="cursor:pointer;opacity:.8">اتصال دستی با IP</summary><input id="url" dir="ltr" placeholder="http://192.168.43.1:8080" value="${escapeText(defaultUrl)}">${btn("ورود دستی", "enter(false,true)")}</details>`
-        : `<input id="url" dir="ltr" placeholder="${lan ? "آدرس میزبان، مثل http://192.168.43.1:8080" : "آدرس سرور آنلاین"}" value="${escapeText(defaultUrl)}">` +
-          `<div class="target-row"><span>تعداد دست مسابقه:</span><input id="targetIn" type="number" min="1" max="21" value="${targetRounds()}"></div>` +
-          `<input id="code" dir="ltr" placeholder="کد ۶ رقمی اتاق (برای پیوستن)" maxlength="6">` +
-          btn("ساخت اتاق جدید", `enter(true,${lan})`, true) +
-          btn("ورود به اتاق", `enter(false,${lan})`)) +
-      `<p id="err"></p>` +
-      btn("بازگشت", "home()"),
-    "setup",
-  );
-  if (nativeLan) setTimeout(scanRooms, 200);
-}
+function copyHostUrl(){if(!hostInfo?.url)return;try{navigator.clipboard?.writeText(hostInfo.url);toast("آدرس کپی شد");}catch{toast(hostInfo.url);}}
+function setupRoom(lan=false){if(lan)return hotspotChoice();}
 function socketUrl(raw) {
   let u = raw.trim();
   if (!/^https?:|^wss?:/i.test(u))
@@ -306,6 +258,7 @@ function connect() {
           name: session.name,
           code: session.code,
           token: session.token,
+          create: !!(session.create && !session.token),
           target: targetRounds(),
         }),
       );
@@ -347,6 +300,20 @@ function connect() {
     retry = setTimeout(connect, delay);
   };
 }
+const _origHandleBack = window.handleBack;
+window.handleBack = function () {
+  if (hotspotStep === 2 || hotspotStep === 3) {
+    hotspotChoice();
+    return;
+  }
+  if (hotspotStep === 1) {
+    hotspotStep = 0;
+    home();
+    return;
+  }
+  if (typeof _origHandleBack === "function") return _origHandleBack();
+  home();
+};
 window.addEventListener("online", () => {
   if (!session) return;
   if (!socket || socket.readyState !== 1) {
@@ -495,7 +462,7 @@ function roomMenu() {
   if (!snapshot) return popup("اتصال…" + btn("لغو", "leave()"), "room");
   const d = snapshot;
   const isHost = d.me === (d.hostSeat ?? 0);
-  let html = `<b>اتاق ${n(d.code)} · حکم تا ${n(d.target || targetRounds())} دست · V1.5</b><br>`;
+  let html = `<b>اتاق ${n(d.code)} · حکم تا ${n(d.target || targetRounds())} دست · V1.6</b><br>`;
   const all = d.present.every(Boolean);
   if (d.stage === "lobby") {
     if (hostInfo?.url) {

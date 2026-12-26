@@ -42,6 +42,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.regex.Pattern;
 
 public class LocalServer {
@@ -171,6 +173,36 @@ public class LocalServer {
                 Client client = new Client(socket, rawIn, out);
                 clients.add(client);
                 handleWebSocket(client);
+                return;
+            }
+
+            // --- GET /ping endpoint ---
+            if ("GET".equalsIgnoreCase(parts[0]) && "/ping".equals(rawPath)) {
+                String body = "{\"ok\":true}";
+                String hdr = "HTTP/1.1 200 OK\r\n"
+                        + "Content-Type: application/json\r\n"
+                        + "Content-Length: " + body.getBytes(StandardCharsets.UTF_8).length + "\r\n"
+                        + "Access-Control-Allow-Origin: *\r\n"
+                        + "Connection: close\r\n\r\n";
+                out.write(hdr.getBytes(StandardCharsets.US_ASCII));
+                out.write(body.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                socket.close();
+                return;
+            }
+
+            // --- GET /discover endpoint ---
+            if ("GET".equalsIgnoreCase(parts[0]) && "/discover".equals(rawPath)) {
+                String body = buildDiscoverJson();
+                String hdr = "HTTP/1.1 200 OK\r\n"
+                        + "Content-Type: application/json\r\n"
+                        + "Content-Length: " + body.getBytes(StandardCharsets.UTF_8).length + "\r\n"
+                        + "Access-Control-Allow-Origin: *\r\n"
+                        + "Connection: close\r\n\r\n";
+                out.write(hdr.getBytes(StandardCharsets.US_ASCII));
+                out.write(body.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                socket.close();
                 return;
             }
 
@@ -330,8 +362,11 @@ public class LocalServer {
         int reqTarget = m.optInt("target", 7);
         int target = (reqTarget >= 1 && reqTarget <= 21) ? reqTarget : 7;
 
+        boolean createRoom = m.optBoolean("create", false);
         Room g = code.isEmpty() ? null : rooms.get(code);
-        if (code.isEmpty() && token.isEmpty()) {
+
+        if (createRoom && token.isEmpty()) {
+            // Explicitly requested to create a new room as host
             if (rooms.size() >= 100) {
                 reject(client, "سرور پر است");
                 return;
@@ -342,6 +377,36 @@ public class LocalServer {
             } while (rooms.containsKey(newCode));
             g = new Room(newCode, target);
             rooms.put(newCode, g);
+        } else if (code.isEmpty() && token.isEmpty()) {
+            // Auto-join: find an open waiting lobby room
+            Room lobbyRoom = null;
+            for (Room r : rooms.values()) {
+                synchronized (r) {
+                    if ("lobby".equals(r.stage)) {
+                        // Check if room has open seats
+                        boolean hasOpen = false;
+                        for (Seat s : r.seats) {
+                            if (s == null) { hasOpen = true; break; }
+                        }
+                        if (hasOpen) { lobbyRoom = r; break; }
+                    }
+                }
+            }
+            if (lobbyRoom != null) {
+                g = lobbyRoom;
+            } else {
+                // No lobby room found, create a new one
+                if (rooms.size() >= 100) {
+                    reject(client, "سرور پر است");
+                    return;
+                }
+                String newCode;
+                do {
+                    newCode = String.valueOf(100000 + random.nextInt(900000));
+                } while (rooms.containsKey(newCode));
+                g = new Room(newCode, target);
+                rooms.put(newCode, g);
+            }
         }
         if (g == null) {
             reject(client, "اتاق پیدا نشد");
@@ -1156,25 +1221,7 @@ public class LocalServer {
     }
 
     public static String getLocalIp() {
-        try {
-            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
-            while (ifaces != null && ifaces.hasMoreElements()) {
-                NetworkInterface nif = ifaces.nextElement();
-                if (!nif.isUp() || nif.isLoopback()) continue;
-                Enumeration<InetAddress> addrs = nif.getInetAddresses();
-                while (addrs.hasMoreElements()) {
-                    InetAddress addr = addrs.nextElement();
-                    if (addr instanceof Inet4Address && !addr.isLoopbackAddress()) {
-                        String host = addr.getHostAddress();
-                        if (host != null && (host.startsWith("192.168.") || host.startsWith("10.") || host.startsWith("172."))) {
-                            return host;
-                        }
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        return "192.168.43.1";
+        return selectPrioritizedIPv4(null);
     }
 
     private static List<InetAddress> getBroadcastAddresses() {
@@ -1314,6 +1361,143 @@ public class LocalServer {
         return bos.toByteArray();
     }
 
+    public static String discoverRoomsHybrid(List<String> candidateIps, int udpTimeoutMs) {
+        // Run HTTP and UDP discovery in parallel
+        final Map<String, JSONObject> found = new ConcurrentHashMap<>();
+
+        // HTTP probes in parallel
+        ExecutorService httpPool = Executors.newFixedThreadPool(Math.min(candidateIps.size(), 8));
+        List<java.util.concurrent.Future<?>> futures = new ArrayList<>();
+
+        for (String ip : candidateIps) {
+            futures.add(httpPool.submit(() -> {
+                try {
+                    URL url = new URL("http://" + ip + ":" + LocalServer.DEFAULT_PORT + "/discover");
+                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn.setConnectTimeout(600);
+                    conn.setReadTimeout(600);
+                    conn.setRequestMethod("GET");
+                    int code = conn.getResponseCode();
+                    if (code == 200) {
+                        InputStream is = conn.getInputStream();
+                        byte[] buf = new byte[4096];
+                        int r = is.read(buf);
+                        if (r > 0) {
+                            String json = new String(buf, 0, r, StandardCharsets.UTF_8);
+                            JSONObject obj = new JSONObject(json);
+                            if (obj.optBoolean("found", false)) {
+                                String discIp = obj.optString("ip", ip);
+                                String discPort = String.valueOf(obj.optInt("port", LocalServer.DEFAULT_PORT));
+                                String key = discIp + ":" + discPort;
+                                found.put(key, obj);
+                            }
+                        }
+                    }
+                    conn.disconnect();
+                } catch (Exception ignored) {
+                }
+            }));
+        }
+
+        // Wait for HTTP probes (up to 700ms to allow 600ms timeouts)
+        long httpDeadline = System.currentTimeMillis() + 700;
+        for (java.util.concurrent.Future<?> f : futures) {
+            long remaining = httpDeadline - System.currentTimeMillis();
+            if (remaining <= 0) break;
+            try {
+                f.get(remaining, TimeUnit.MILLISECONDS);
+            } catch (Exception ignored) {
+            }
+        }
+        httpPool.shutdownNow();
+
+        // UDP discovery
+        try (DatagramSocket socket = new DatagramSocket(null)) {
+            socket.setReuseAddress(true);
+            socket.bind(new InetSocketAddress(DISCOVERY_PORT));
+            socket.setSoTimeout(Math.min(udpTimeoutMs, 2500));
+            byte[] buf = new byte[512];
+            long deadline = System.currentTimeMillis() + udpTimeoutMs;
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+                    socket.receive(pkt);
+                    String text = new String(pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8);
+                    if (!text.startsWith(DISCOVERY_PREFIX)) continue;
+                    String[] p = text.split("\\|", 5);
+                    if (p.length < 5) continue;
+                    String discCode = p[1];
+                    String discPort = p[2];
+                    String discIp = p[3];
+                    String discName = p[4];
+                    String key = discIp + ":" + discPort;
+                    if (!found.containsKey(key)) {
+                        JSONObject obj = new JSONObject();
+                        obj.put("ip", discIp);
+                        obj.put("port", discPort);
+                        obj.put("code", discCode);
+                        obj.put("name", discName);
+                        obj.put("host", discName);
+                        obj.put("url", "ws://" + discIp + ":" + discPort + "/room");
+                        found.put(key, obj);
+                    }
+                } catch (SocketTimeoutException ignored) {
+                } catch (JSONException ignored) {
+                }
+            }
+        } catch (IOException ignored) {
+        }
+
+        // Build result array
+        JSONArray arr = new JSONArray();
+        for (JSONObject o : found.values()) {
+            arr.put(o);
+        }
+        return arr.toString();
+    }
+
+    private String buildDiscoverJson() {
+        try {
+            // Find first active waiting lobby room
+            for (Room r : rooms.values()) {
+                synchronized (r) {
+                    if ("lobby".equals(r.stage)) {
+                        String ip = getLocalIp();
+                        // Count players
+                        int playerCount = 0;
+                        String hostName = "";
+                        for (Seat s : r.seats) {
+                            if (s != null) {
+                                playerCount++;
+                                if (s.token != null && s.token.equals(r.hostToken)) {
+                                    hostName = s.name;
+                                } else if (hostName.isEmpty()) {
+                                    hostName = s.name;
+                                }
+                            }
+                        }
+                        JSONObject obj = new JSONObject();
+                        obj.put("found", true);
+                        obj.put("ip", ip);
+                        obj.put("port", port);
+                        obj.put("code", r.code);
+                        obj.put("name", r.code);
+                        obj.put("host", hostName);
+                        obj.put("target", r.target);
+                        obj.put("players", playerCount);
+                        obj.put("url", "ws://" + ip + ":" + port + "/room");
+                        return obj.toString();
+                    }
+                }
+            }
+            JSONObject notFound = new JSONObject();
+            notFound.put("found", false);
+            return notFound.toString();
+        } catch (JSONException e) {
+            return "{\"found\":false}";
+        }
+    }
+
     private static class Client {
         final Socket socket;
         final InputStream in;
@@ -1425,21 +1609,90 @@ public class LocalServer {
     }
 
     public static String detectLocalIp() {
+        return selectPrioritizedIPv4(null);
+    }
+
+    /**
+     * Shared prioritized IPv4 selector.
+     * Priority 1: WiFi/hotspot interfaces (ap, softap, swlan, wlan, wifi, tether, rndis) with private IPv4
+     * Priority 2: Any UP non-loopback private IPv4
+     * Avoid: cellular (rmnet, ccmtu, pdp, seth) and VPN (tun, tap, ppp)
+     * Fallback: 192.168.43.1
+     */
+    public static String selectPrioritizedIPv4(List<String> preferredIps) {
+        // First check preferred IPs list
+        if (preferredIps != null) {
+            for (String pref : preferredIps) {
+                if (pref != null && !pref.isEmpty()) {
+                    return pref;
+                }
+            }
+        }
+
+        String fallbackPrivate = null;
         try {
-            java.util.Enumeration<java.net.NetworkInterface> interfaces = java.net.NetworkInterface.getNetworkInterfaces();
-            while (interfaces != null && interfaces.hasMoreElements()) {
-                java.net.NetworkInterface ni = interfaces.nextElement();
-                if (!ni.isUp() || ni.isLoopback()) continue;
-                java.util.Enumeration<java.net.InetAddress> addresses = ni.getInetAddresses();
-                while (addresses.hasMoreElements()) {
-                    java.net.InetAddress addr = addresses.nextElement();
-                    if (addr instanceof java.net.Inet4Address && !addr.isLoopbackAddress()) {
-                        return addr.getHostAddress();
+            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                NetworkInterface nif = ifaces.nextElement();
+                if (!nif.isUp() || nif.isLoopback()) continue;
+                String nifName = nif.getName() != null ? nifNameLower(nif.getName()) : "";
+
+                // Skip cellular and VPN interfaces
+                if (isCellularOrVpn(nifName)) continue;
+
+                Enumeration<InetAddress> addrs = nif.getInetAddresses();
+                while (addrs.hasMoreElements()) {
+                    InetAddress addr = addrs.nextElement();
+                    if (!(addr instanceof Inet4Address) || addr.isLoopbackAddress()) continue;
+                    String host = addr.getHostAddress();
+                    if (host == null || !isPrivateIPv4(host)) continue;
+
+                    // Priority 1: WiFi/hotspot interfaces
+                    if (isWifiInterface(nifName)) {
+                        return host;
+                    }
+                    // Remember as fallback
+                    if (fallbackPrivate == null) {
+                        fallbackPrivate = host;
                     }
                 }
             }
         } catch (Exception ignored) {
         }
-        return "127.0.0.1";
+        return fallbackPrivate != null ? fallbackPrivate : "192.168.43.1";
+    }
+
+    private static String nifNameLower(String name) {
+        return name.toLowerCase(Locale.US);
+    }
+
+    private static boolean isCellularOrVpn(String nifLower) {
+        return nifLower.startsWith("rmnet") || nifLower.startsWith("ccmni")
+                || nifLower.startsWith("pdp") || nifLower.startsWith("seth")
+                || nifLower.startsWith("tun") || nifLower.startsWith("tap")
+                || nifLower.startsWith("ppp");
+    }
+
+    private static boolean isWifiInterface(String nifLower) {
+        return nifLower.startsWith("ap") || nifLower.startsWith("softap")
+                || nifLower.startsWith("swlan") || nifLower.startsWith("wlan")
+                || nifLower.startsWith("wifi") || nifLower.startsWith("tether")
+                || nifLower.startsWith("rndis");
+    }
+
+    private static boolean isPrivateIPv4(String ip) {
+        if (ip.startsWith("192.168.")) return true;
+        if (ip.startsWith("10.")) return true;
+        if (ip.startsWith("172.")) {
+            try {
+                String[] parts = ip.split("\\.");
+                if (parts.length >= 2) {
+                    int second = Integer.parseInt(parts[1]);
+                    if (second >= 16 && second <= 31) return true;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return false;
     }
 }
