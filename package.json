@@ -1,9 +1,11 @@
 {
   "name": "ead-hokm",
-  "version": "1.0.0",
+  "version": "1.7.0",
   "private": true,
+  "engines": { "node": ">=24 <25" },
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test"
   },
   "dependencies": {
     "ws": "^8.18.3"

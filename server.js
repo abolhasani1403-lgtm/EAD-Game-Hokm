@@ -1,17 +1,22 @@
-// EAD Hokm V1.5 — single-process authoritative table server (Render-ready)
+// EAD Hokm V1.7 — authoritative online table server
 const http = require("node:http"),
   fs = require("node:fs"),
   path = require("node:path"),
   { randomInt, randomBytes } = require("node:crypto"),
   { WebSocketServer } = require("ws");
 
+const Hokm = require('./src/main/assets/ai/hokm-engine');
+const { createRegistry, validId } = require('./profile-registry');
+const profiles = createRegistry();
 const assets = path.join(__dirname, "src/main/assets");
+const scripts = new Set(['/online.js','/profile.js','/ai/hokm-engine.js','/network.css']);
 const server = http.createServer((req, res) => {
   const url = req.url.split("?")[0];
   const home = url === "/" || url === "/index.html";
-  if (url === "/online.js") {
-    res.setHeader("Content-Type", "text/javascript; charset=utf-8");
-    return fs.createReadStream(path.join(assets, "online.js")).pipe(res);
+  res.setHeader('Cache-Control', 'no-cache');
+  if (scripts.has(url)) {
+    res.setHeader('Content-Type', url.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
+    return fs.createReadStream(path.join(assets, url)).on('error', () => res.end()).pipe(res);
   }
   if (!home && !/^\/court\/[KQJ][SHCD]\.webp$/.test(url)) {
     res.writeHead(404);
@@ -80,42 +85,9 @@ function buildDeck() {
   }
   return d;
 }
-function botChooseTrump(h) {
-  let bestK = 0,
-    bestScore = -1;
-  for (let k = 0; k < 4; k++) {
-    const cards = h.filter((c) => suit(c) === k);
-    const sc = cards.length * 10 + cards.reduce((a, c) => a + rank(c), 0);
-    if (sc > bestScore) {
-      bestScore = sc;
-      bestK = k;
-    }
-  }
-  return bestK;
-}
 function botChooseCard(g, seatIdx) {
-  const h = g.hands?.[seatIdx] || [];
-  let legal = h;
-  if (g.trick.length) {
-    const lead = suit(g.trick[0].c);
-    const same = h.filter((c) => suit(c) === lead);
-    if (same.length) legal = same;
-  }
-  const a = legal.slice().sort((x, y) => rank(x) - rank(y));
-  if (!g.trick.length) {
-    return (
-      a.find((c) => rank(c) === 12 && suit(c) !== g.trump) ??
-      a.find((c) => suit(c) !== g.trump) ??
-      a[0]
-    );
-  }
-  const lead = suit(g.trick[0].c);
-  const w = winner(g);
-  const wScore = score(w.c, lead, g.trump);
-  const wins = a.filter((c) => score(c, lead, g.trump) > wScore);
-  if (w.p % 2 === seatIdx % 2) return a[0];
-  if (wins.length) return g.trick.length === 3 ? wins[0] : wins[wins.length - 1];
-  return a[0];
+  return Hokm.choose({player: seatIdx, hand: g.hands[seatIdx], history: g.publicTricks,
+    trick: g.trick, trump: g.trump, tricks: g.tricks, hakem: g.hakem, rounds: g.rounds, target: g.target}, 'pro');
 }
 function payload(g, i) {
   return {
@@ -208,7 +180,7 @@ function scheduleBotIfNeeded(g) {
     )
       return;
     if (g.stage === "trump") {
-      g.trump = botChooseTrump(g.hands?.[turnIdx] || []);
+      g.trump = Hokm.chooseTrump(g.hands?.[turnIdx] || [], 'pro');
       dealRemaining8(g);
     } else if (g.stage === "play") {
       const c = botChooseCard(g, turnIdx);
@@ -264,6 +236,7 @@ function startHakemDraw(g) {
 function dealRound(g) {
   Object.assign(g, {
     stage: "deal5",
+    publicTricks: [],
     round: g.round + 1,
     hands: [[], [], [], []],
     trick: [],
@@ -370,6 +343,7 @@ function executePlay(g, i, c) {
         finish(g);
       } else {
         g.stage = "play";
+        g.publicTricks.push(g.trick);
         g.trick = [];
       }
       update(g);
@@ -579,19 +553,32 @@ hub.on("connection", (ws) => {
       m.name.length > 16
     )
       return reject("نام معتبر وارد کنید");
+    if (!validId(m.playerId) || !validId(m.credential)) return reject('پروفایل نسخهٔ ۱.۷ لازم است');
+    const creating = m.create === true && !m.code && !m.token;
+    if (creating && !Hokm.validTarget(m.target)) return reject('تعداد دست باید عددی صحیح بین ۱ و ۷ باشد');
+    if (creating && rooms.size >= 500) return reject('سرور پر است');
     let g = rooms.get(m.code);
-    if (!m.code && !m.token) {
-      if (rooms.size >= 500) return reject("سرور پر است");
+    if (!creating && !g) return reject('اتاق پیدا نشد');
+    if (!creating && m.token && !g.seats.some(p => p && p.token === m.token && p.playerId === m.playerId))
+      return reject('نشست منقضی شده است');
+    if (!creating && !m.token && (g.stage !== 'lobby' || !g.seats.includes(null)))
+      return reject('اتاق پر است یا بازی شروع شده است');
+    if (!creating && !m.token && g.seats.some(p => p?.playerId === m.playerId))
+      return reject('این شناسه قبلاً در اتاق نشسته است');
+    try {
+      if (!profiles.verify(m.playerId, m.credential, m.name.trim())) return reject('شناسه به پروفایل دیگری تعلق دارد');
+    } catch (err) {
+      console.error('Profile database error:', err.code);
+      return reject('ثبت پروفایل فعلاً ممکن نیست');
+    }
+    if (creating) {
       let code;
       do {
         code = String(randomInt(100000, 1000000));
       } while (rooms.has(code));
       g = {
         code,
-        target:
-          Number.isInteger(m.target) && m.target >= 1 && m.target <= 21
-            ? m.target
-            : 7,
+        target: m.target,
         stage: "lobby",
         seats: Array(4).fill(null),
         hostToken: null,
@@ -617,9 +604,11 @@ hub.on("connection", (ws) => {
     let i;
     let reconnected = false;
     if (m.token) {
-      i = g.seats.findIndex((x) => x && x.token === m.token);
+      i = g.seats.findIndex((x) => x && x.token === m.token && x.playerId === m.playerId);
       if (i < 0) return reject("نشست منقضی شده است");
-      g.seats[i].ws?.close();
+      const previous = g.seats[i].ws;
+      if (previous) { previous.room = null; previous.close(); }
+      g.seats[i].name = m.name.trim();
       g.seats[i].botControl = false;
       reconnected = g.stage !== "lobby";
     } else {
@@ -630,6 +619,7 @@ hub.on("connection", (ws) => {
       const token = randomBytes(24).toString("hex");
       g.seats[i] = {
         name: m.name.trim(),
+        playerId: m.playerId,
         sent: 0,
         token,
         isBot: false,
@@ -666,5 +656,5 @@ setInterval(() => {
 }, 12000).unref();
 
 server.listen(Number(process.env.PORT || 8080), "0.0.0.0", () =>
-  console.log("EAD Hokm V1.5 http://127.0.0.1:" + server.address().port),
+  console.log("EAD Hokm V1.7 http://127.0.0.1:" + server.address().port),
 );

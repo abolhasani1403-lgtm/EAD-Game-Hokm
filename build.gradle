@@ -7,7 +7,11 @@ android {
         minSdk 26
         targetSdk 35
         def runNum = System.getenv('GITHUB_RUN_NUMBER')
-        versionCode = (runNum && runNum.isInteger()) ? runNum.toInteger() : 2
-        versionName '1.6'
+        versionCode = (runNum && runNum.isInteger()) ? Math.max(3, runNum.toInteger()) : 3
+        versionName '1.7'
     }
+}
+
+dependencies {
+    implementation 'org.mozilla:rhino:1.7.15'
 }

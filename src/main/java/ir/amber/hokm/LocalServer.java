@@ -11,6 +11,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
@@ -53,6 +54,7 @@ public class LocalServer {
     private static final String WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private static final Pattern COURT_PATTERN = Pattern.compile("^/court/[KQJ][SHCD]\\.(webp|svg)$");
     private static final int MAX_WS_PAYLOAD = 4096;
+    private static final Pattern PLAYER_ID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
 
     private final AssetManager assets;
     private final int port;
@@ -65,6 +67,8 @@ public class LocalServer {
     private ServerSocket serverSocket;
     private ExecutorService pool;
     private ScheduledExecutorService scheduler;
+    private SharedBot sharedBot;
+    private boolean sharedBotUnavailable;
 
     public LocalServer(AssetManager assets, int port) {
         this.assets = assets;
@@ -223,9 +227,9 @@ public class LocalServer {
         if (isHome) {
             assetPath = "index.html";
             contentType = "text/html; charset=utf-8";
-        } else if ("/online.js".equals(url)) {
-            assetPath = "online.js";
-            contentType = "text/javascript; charset=utf-8";
+        } else if ("/online.js".equals(url) || "/profile.js".equals(url) || "/ai/hokm-engine.js".equals(url) || "/network.css".equals(url)) {
+            assetPath = url.substring(1);
+            contentType = url.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8";
         } else if (COURT_PATTERN.matcher(url).matches()) {
             assetPath = url.substring(1);
             contentType = url.endsWith(".svg") ? "image/svg+xml" : "image/webp";
@@ -335,15 +339,16 @@ public class LocalServer {
             return;
         }
         String kind = m.optString("kind", "");
-        if (client.room != null) {
+        Room currentRoom = client.room;
+        if (currentRoom != null) {
             if ("quit".equals(kind)) {
                 detach(client, true);
                 client.closeQuietly();
                 return;
             }
-            Room r = client.room;
-            synchronized (r) {
-                action(r, client.seatIndex, m);
+            synchronized (currentRoom) {
+                int seat = client.seatIndex;
+                if (seat >= 0 && currentRoom.seats[seat] != null && currentRoom.seats[seat].ws == client) action(currentRoom, seat, m);
             }
             return;
         }
@@ -359,10 +364,23 @@ public class LocalServer {
         }
         String code = m.optString("code", "").trim();
         String token = m.optString("token", "").trim();
-        int reqTarget = m.optInt("target", 7);
-        int target = (reqTarget >= 1 && reqTarget <= 21) ? reqTarget : 7;
-
+        Object rawId = m.opt("playerId");
+        if (!(rawId instanceof String) || !PLAYER_ID.matcher((String) rawId).matches()) {
+            reject(client, "پروفایل نسخهٔ ۱.۷ لازم است");
+            return;
+        }
+        String playerId = (String) rawId;
         boolean createRoom = m.optBoolean("create", false);
+        int target = 7;
+        if (token.isEmpty() && (createRoom || code.isEmpty())) {
+            Object rawTarget = m.opt("target");
+            double value = rawTarget instanceof Number ? ((Number) rawTarget).doubleValue() : Double.NaN;
+            if (!(value >= 1 && value <= 7 && value == Math.rint(value))) {
+                reject(client, "تعداد دست باید عددی صحیح بین ۱ و ۷ باشد");
+                return;
+            }
+            target = (int) value;
+        }
         Room g = code.isEmpty() ? null : rooms.get(code);
 
         if (createRoom && token.isEmpty()) {
@@ -419,7 +437,7 @@ public class LocalServer {
             if (!token.isEmpty()) {
                 seatIdx = -1;
                 for (int k = 0; k < 4; k++) {
-                    if (g.seats[k] != null && token.equals(g.seats[k].token)) {
+                    if (g.seats[k] != null && token.equals(g.seats[k].token) && playerId.equals(g.seats[k].playerId)) {
                         seatIdx = k;
                         break;
                     }
@@ -429,7 +447,11 @@ public class LocalServer {
                     return;
                 }
                 Client prev = g.seats[seatIdx].ws;
-                if (prev != null && prev != client) prev.closeQuietly();
+                if (prev != null && prev != client) {
+                    prev.room = null;
+                    prev.closeQuietly();
+                }
+                g.seats[seatIdx].name = name;
                 g.seats[seatIdx].botControl = false;
                 reconnected = !"lobby".equals(g.stage);
             } else {
@@ -445,13 +467,14 @@ public class LocalServer {
                     return;
                 }
                 for (Seat s : g.seats) {
-                    if (s != null && name.equals(s.name)) {
-                        reject(client, "نام تکراری است");
+                    if (s != null && (playerId.equals(s.playerId) || name.equals(s.name))) {
+                        reject(client, "نام یا شناسه قبلاً در اتاق استفاده شده است");
                         return;
                     }
                 }
                 String newToken = randomHex(24);
                 g.seats[seatIdx] = new Seat(name, newToken);
+                g.seats[seatIdx].playerId = playerId;
                 if (g.hostToken == null) g.hostToken = newToken;
             }
             client.room = g;
@@ -539,52 +562,109 @@ public class LocalServer {
         return 0;
     }
 
-    private int botChooseTrump(int[] h) {
-        int bestK = 0, bestScore = -1;
-        for (int k = 0; k < 4; k++) {
-            int cnt = 0, sum = 0;
-            for (int c : h) {
-                if (suit(c) == k) {
-                    cnt++;
-                    sum += rank(c);
+    private int engineChoice(String method, String input) {
+        if (sharedBotUnavailable) return -1;
+        try {
+            if (sharedBot == null) {
+                try (InputStreamReader source = new InputStreamReader(assets.open("ai/hokm-engine.js"), StandardCharsets.UTF_8)) {
+                    sharedBot = new SharedBot(source);
                 }
             }
-            int sc = cnt * 10 + sum;
-            if (sc > bestScore) {
-                bestScore = sc;
-                bestK = k;
-            }
+            return sharedBot.choose(method, input);
+        } catch (IOException | RuntimeException | LinkageError error) {
+            sharedBotUnavailable = true;
+            android.util.Log.w("Hokm", "Shared bot unavailable; using local heuristic", error);
+            return -1;
         }
-        return bestK;
+    }
+
+    private JSONArray botTrick(List<PlayCard> trick) throws JSONException {
+        JSONArray out = new JSONArray();
+        for (PlayCard x : trick) out.put(new JSONObject().put("p", x.p).put("c", x.c));
+        return out;
+    }
+
+    private int botChooseTrump(int[] hand) {
+        try {
+            int choice = engineChoice("chooseTrump", new JSONArray(hand).toString());
+            if (choice >= 0 && choice <= 3) return choice;
+        } catch (JSONException ignored) { }
+        int best = 0;
+        double top = Double.NEGATIVE_INFINITY;
+        boolean[] own = new boolean[52];
+        for (int c : hand) own[c] = true;
+        for (int k = 0; k < 4; k++) {
+            double utility = 0;
+            int outside = 0;
+            for (int c : hand) {
+                if (suit(c) != k) { outside |= 1 << suit(c); continue; }
+                int r = rank(c);
+                utility += 7 + r * .25 + Math.max(0, r - 8) * 1.6 + (r > 0 && own[c - 1] ? 1 : 0);
+            }
+            utility += Integer.bitCount(outside) * 1.5;
+            if (utility > top) { top = utility; best = k; }
+        }
+        return best;
     }
 
     private int botChooseCard(Room g, int seatIdx) {
-        int[] h = g.hands[seatIdx];
-        if (h == null || h.length == 0) return -1;
-        List<Integer> legal = new ArrayList<>();
-        if (!g.trick.isEmpty()) {
-            int lead = suit(g.trick.get(0).c);
-            for (int c : h) if (suit(c) == lead) legal.add(c);
+        int[] hand = g.hands[seatIdx];
+        if (hand == null || hand.length == 0) return -1;
+        try {
+            JSONArray history = new JSONArray();
+            for (List<PlayCard> t : g.publicTricks) history.put(botTrick(t));
+            JSONObject view = new JSONObject().put("player", seatIdx).put("hand", new JSONArray(hand))
+                .put("history", history).put("trick", botTrick(g.trick)).put("trump", g.trump)
+                .put("tricks", new JSONArray(g.tricks)).put("hakem", g.hakem)
+                .put("rounds", new JSONArray(g.rounds)).put("target", g.target);
+            int choice = engineChoice("choose", view.toString());
+            if (choice >= 0 && canPlay(g, seatIdx, choice)) return choice;
+        } catch (JSONException ignored) { }
+        // Public-information fallback if the embedded runtime is unavailable.
+        boolean[] seen = new boolean[52];
+        int[] voids = new int[4], ownCounts = new int[4];
+        for (int c : hand) { seen[c] = true; ownCounts[suit(c)]++; }
+        List<List<PlayCard>> observed = new ArrayList<>(g.publicTricks);
+        observed.add(g.trick);
+        for (List<PlayCard> t : observed) {
+            if (t.isEmpty()) continue;
+            int led = suit(t.get(0).c);
+            for (PlayCard x : t) {
+                seen[x.c] = true;
+                if (suit(x.c) != led) voids[x.p] |= 1 << led;
+            }
         }
-        if (legal.isEmpty()) {
-            for (int c : h) legal.add(c);
+        boolean leading = g.trick.isEmpty();
+        int led = leading ? -1 : suit(g.trick.get(0).c);
+        PlayCard before = leading ? null : trickWinner(g);
+        double top = Double.NEGATIVE_INFINITY;
+        int best = hand[0];
+        for (int c : hand) {
+            int k = suit(c);
+            if (!leading && ownCounts[led] > 0 && k != led) continue;
+            int lead = leading ? k : led;
+            boolean isTrump = k == g.trump;
+            int ownPower = cardScore(c, lead, g.trump);
+            int winningSeat = before == null || ownPower > cardScore(before.c, lead, g.trump) ? seatIdx : before.p;
+            int power = winningSeat == seatIdx ? ownPower : cardScore(before.c, lead, g.trump);
+            boolean vulnerable = false;
+            for (int i = 1; i <= 3 - g.trick.size() && !vulnerable; i += 2) {
+                int enemy = (seatIdx + i) % 4;
+                for (int x = 0; x < 52; x++) {
+                    if (!seen[x] && (voids[enemy] & (1 << suit(x))) == 0 && cardScore(x, lead, g.trump) > power) {
+                        vulnerable = true;
+                        break;
+                    }
+                }
+            }
+            double score = -rank(c) * .11 - (isTrump ? 1.5 : 0) + (!isTrump && ownCounts[k] == 1 ? .45 : 0);
+            if (((winningSeat ^ seatIdx) & 1) == 0) score += vulnerable ? 2.3 : 6;
+            if (before != null && before.p == (seatIdx ^ 2) && winningSeat == seatIdx) score -= 1.6;
+            if (leading && isTrump && !vulnerable && ownCounts[k] >= 3) score += 1.4;
+            if (leading && !isTrump && rank(c) < 6 && (voids[seatIdx ^ 2] & (1 << k)) != 0) score += .8;
+            if (score > top) { top = score; best = c; }
         }
-        legal.sort((x, y) -> Integer.compare(rank(x), rank(y)));
-        if (g.trick.isEmpty()) {
-            for (int c : legal) if (rank(c) == 12 && suit(c) != g.trump) return c;
-            for (int c : legal) if (suit(c) != g.trump) return c;
-            return legal.get(0);
-        }
-        int lead = suit(g.trick.get(0).c);
-        PlayCard w = trickWinner(g);
-        int wScore = cardScore(w.c, lead, g.trump);
-        List<Integer> wins = new ArrayList<>();
-        for (int c : legal) {
-            if (cardScore(c, lead, g.trump) > wScore) wins.add(c);
-        }
-        if (w.p % 2 == seatIdx % 2) return legal.get(0);
-        if (!wins.isEmpty()) return g.trick.size() == 3 ? wins.get(0) : wins.get(wins.size() - 1);
-        return legal.get(0);
+        return best;
     }
 
     private boolean autoReadyBots(Room g) {
@@ -787,6 +867,7 @@ public class LocalServer {
         g.stage = "deal5";
         g.round++;
         g.trick.clear();
+        g.publicTricks.clear();
         g.tricks = new int[]{0, 0};
         g.trump = -1;
         g.ready.clear();
@@ -883,11 +964,17 @@ public class LocalServer {
         autoReadyBots(g);
     }
 
-    private boolean executePlay(Room g, int i, int c) {
+    private boolean canPlay(Room g, int i, int c) {
         if (!contains(g.hands[i], c)) return false;
+        if (g.trick.isEmpty()) return true;
+        int lead = suit(g.trick.get(0).c);
+        return suit(c) == lead || !hasSuit(g.hands[i], lead);
+    }
+
+    private boolean executePlay(Room g, int i, int c) {
+        if (!canPlay(g, i, c)) return false;
         if (!g.trick.isEmpty()) {
             int lead = suit(g.trick.get(0).c);
-            if (suit(c) != lead && hasSuit(g.hands[i], lead)) return false;
             if (lead != g.trump && suit(c) == g.trump
                     && cardScore(c, lead, g.trump) > cardScore(trickWinner(g).c, lead, g.trump)) {
                 g.cuts++;
@@ -909,6 +996,7 @@ public class LocalServer {
                             finish(g);
                         } else {
                             g.stage = "play";
+                            g.publicTricks.add(new ArrayList<>(g.trick));
                             g.trick.clear();
                         }
                         update(g);
@@ -1193,31 +1281,23 @@ public class LocalServer {
 
     private void broadcastBeacon() {
         if (!running) return;
-        Room lobby = null;
-        for (Room r : rooms.values()) {
-            synchronized (r) {
-                if ("lobby".equals(r.stage)) {
-                    lobby = r;
-                    break;
-                }
-            }
-        }
-        if (lobby == null) return;
         String ip = getLocalIp();
         if (ip == null || ip.isEmpty() || "127.0.0.1".equals(ip)) return;
-        String safeName = hostName.replace("|", " ").trim();
-        String msg = DISCOVERY_PREFIX + lobby.code + "|" + port + "|" + ip + "|" + safeName;
-        byte[] data = msg.getBytes(StandardCharsets.UTF_8);
         try (DatagramSocket ds = new DatagramSocket()) {
             ds.setBroadcast(true);
-            for (InetAddress bcast : getBroadcastAddresses()) {
-                try {
-                    ds.send(new DatagramPacket(data, data.length, bcast, DISCOVERY_PORT));
-                } catch (IOException ignored) {
+            List<InetAddress> addresses = getBroadcastAddresses();
+            for (Room room : rooms.values()) {
+                byte[] data;
+                synchronized (room) {
+                    if (!hasConnectedHuman(room)) continue;
+                    data = (DISCOVERY_PREFIX + describeRoom(room, ip).toString()).getBytes(StandardCharsets.UTF_8);
+                }
+                for (InetAddress bcast : addresses) {
+                    try { ds.send(new DatagramPacket(data, data.length, bcast, DISCOVERY_PORT)); }
+                    catch (IOException ignored) { }
                 }
             }
-        } catch (IOException ignored) {
-        }
+        } catch (IOException | JSONException ignored) { }
     }
 
     public static String getLocalIp() {
@@ -1256,6 +1336,12 @@ public class LocalServer {
                     socket.receive(pkt);
                     String text = new String(pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8);
                     if (!text.startsWith(DISCOVERY_PREFIX)) continue;
+                    String payload = text.substring(DISCOVERY_PREFIX.length());
+                    if (payload.startsWith("{")) {
+                        JSONObject metadata = new JSONObject(payload);
+                        found.put(metadata.getString("code"), metadata);
+                        continue;
+                    }
                     String[] p = text.split("\\|", 5);
                     if (p.length < 5) continue;
                     String code = p[1];
@@ -1366,7 +1452,7 @@ public class LocalServer {
         final Map<String, JSONObject> found = new ConcurrentHashMap<>();
 
         // HTTP probes in parallel
-        ExecutorService httpPool = Executors.newFixedThreadPool(Math.min(candidateIps.size(), 8));
+        ExecutorService httpPool = Executors.newFixedThreadPool(Math.max(1, Math.min(candidateIps.size(), 8)));
         List<java.util.concurrent.Future<?>> futures = new ArrayList<>();
 
         for (String ip : candidateIps) {
@@ -1374,26 +1460,33 @@ public class LocalServer {
                 try {
                     URL url = new URL("http://" + ip + ":" + LocalServer.DEFAULT_PORT + "/discover");
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                    conn.setConnectTimeout(600);
-                    conn.setReadTimeout(600);
-                    conn.setRequestMethod("GET");
-                    int code = conn.getResponseCode();
-                    if (code == 200) {
-                        InputStream is = conn.getInputStream();
-                        byte[] buf = new byte[4096];
-                        int r = is.read(buf);
-                        if (r > 0) {
-                            String json = new String(buf, 0, r, StandardCharsets.UTF_8);
-                            JSONObject obj = new JSONObject(json);
-                            if (obj.optBoolean("found", false)) {
-                                String discIp = obj.optString("ip", ip);
-                                String discPort = String.valueOf(obj.optInt("port", LocalServer.DEFAULT_PORT));
-                                String key = discIp + ":" + discPort;
-                                found.put(key, obj);
+                    try {
+                        conn.setConnectTimeout(600);
+                        conn.setReadTimeout(600);
+                        if (conn.getResponseCode() == 200) {
+                            try (InputStream is = conn.getInputStream()) {
+                                ByteArrayOutputStream body = new ByteArrayOutputStream();
+                                byte[] buf = new byte[4096];
+                                for (int n; (n = is.read(buf)) != -1;) {
+                                    if (body.size() + n > 65536) return;
+                                    body.write(buf, 0, n);
+                                }
+                                JSONObject reply = new JSONObject(body.toString("UTF-8"));
+                                JSONArray list = reply.optJSONArray("rooms");
+                                if (list == null) list = new JSONArray().put(reply);
+                                for (int n = 0; n < list.length(); n++) {
+                                    JSONObject obj = list.optJSONObject(n);
+                                    if (obj != null && obj.optBoolean("found", false)) {
+                                        obj.put("ip", ip);
+                                        String key = ip + ":" + obj.optInt("port", DEFAULT_PORT) + ":" + obj.optString("code");
+                                        found.put(key, obj);
+                                    }
+                                }
                             }
                         }
+                    } finally {
+                        conn.disconnect();
                     }
-                    conn.disconnect();
                 } catch (Exception ignored) {
                 }
             }));
@@ -1424,13 +1517,20 @@ public class LocalServer {
                     socket.receive(pkt);
                     String text = new String(pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8);
                     if (!text.startsWith(DISCOVERY_PREFIX)) continue;
+                    String payload = text.substring(DISCOVERY_PREFIX.length());
+                    if (payload.startsWith("{")) {
+                        JSONObject metadata = new JSONObject(payload);
+                        String key = metadata.getString("ip") + ":" + metadata.getInt("port") + ":" + metadata.getString("code");
+                        found.put(key, metadata);
+                        continue;
+                    }
                     String[] p = text.split("\\|", 5);
                     if (p.length < 5) continue;
                     String discCode = p[1];
                     String discPort = p[2];
                     String discIp = p[3];
                     String discName = p[4];
-                    String key = discIp + ":" + discPort;
+                    String key = discIp + ":" + discPort + ":" + discCode;
                     if (!found.containsKey(key)) {
                         JSONObject obj = new JSONObject();
                         obj.put("ip", discIp);
@@ -1456,46 +1556,39 @@ public class LocalServer {
         return arr.toString();
     }
 
+    private JSONObject describeRoom(Room r, String ip) throws JSONException {
+        int playerCount = 0;
+        for (Seat s : r.seats) if (s != null) playerCount++;
+        Seat host = r.seats[hostSeat(r)];
+        return new JSONObject().put("found", true).put("ip", ip).put("port", port)
+            .put("code", r.code).put("name", r.code).put("host", host == null ? hostName : host.name)
+            .put("target", r.target).put("players", playerCount).put("capacity", 4)
+            .put("stage", "lobby".equals(r.stage) ? "lobby" : "in-game")
+            .put("url", "ws://" + ip + ":" + port + "/room");
+    }
+
     private String buildDiscoverJson() {
         try {
-            // Find first active waiting lobby room
+            JSONObject preferred = null;
+            boolean openPreferred = false;
+            JSONArray list = new JSONArray();
+            String ip = getLocalIp();
             for (Room r : rooms.values()) {
                 synchronized (r) {
-                    if ("lobby".equals(r.stage)) {
-                        String ip = getLocalIp();
-                        // Count players
-                        int playerCount = 0;
-                        String hostName = "";
-                        for (Seat s : r.seats) {
-                            if (s != null) {
-                                playerCount++;
-                                if (s.token != null && s.token.equals(r.hostToken)) {
-                                    hostName = s.name;
-                                } else if (hostName.isEmpty()) {
-                                    hostName = s.name;
-                                }
-                            }
-                        }
-                        JSONObject obj = new JSONObject();
-                        obj.put("found", true);
-                        obj.put("ip", ip);
-                        obj.put("port", port);
-                        obj.put("code", r.code);
-                        obj.put("name", r.code);
-                        obj.put("host", hostName);
-                        obj.put("target", r.target);
-                        obj.put("players", playerCount);
-                        obj.put("url", "ws://" + ip + ":" + port + "/room");
-                        return obj.toString();
+                    if (!hasConnectedHuman(r)) continue;
+                    JSONObject description = describeRoom(r, ip);
+                    list.put(description);
+                    boolean open = "lobby".equals(r.stage) && description.getInt("players") < 4;
+                    if (preferred == null || (open && !openPreferred)) {
+                        preferred = new JSONObject(description.toString());
+                        openPreferred = open;
                     }
                 }
             }
-            JSONObject notFound = new JSONObject();
-            notFound.put("found", false);
-            return notFound.toString();
-        } catch (JSONException e) {
-            return "{\"found\":false}";
-        }
+            if (preferred == null) preferred = new JSONObject().put("found", false);
+            return preferred.put("rooms", list).toString();
+        } catch (JSONException ignored) { }
+        return "{\"found\":false}";
     }
 
     private static class Client {
@@ -1549,6 +1642,7 @@ public class LocalServer {
     private static class Seat {
         String name;
         String token;
+        String playerId;
         Client ws;
         boolean isBot = false;
         boolean botControl = false;
@@ -1587,6 +1681,7 @@ public class LocalServer {
         List<Integer> deck = new ArrayList<>();
         List<PlayCard> hakemDraw = new ArrayList<>();
         List<PlayCard> trick = new ArrayList<>();
+        List<List<PlayCard>> publicTricks = new ArrayList<>();
         int[] tricks = new int[]{0, 0};
         int[] rounds = new int[]{0, 0};
         List<JSONObject> history = new ArrayList<>();

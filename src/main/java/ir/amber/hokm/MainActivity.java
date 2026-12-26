@@ -18,6 +18,9 @@ import android.webkit.WebViewClient;
 import android.window.OnBackInvokedDispatcher;
 import android.widget.FrameLayout;
 import android.net.DhcpInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.wifi.WifiManager;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -85,6 +88,31 @@ public class MainActivity extends Activity {
     }
 
     private final class Bridge {
+        @JavascriptInterface
+        public String newPlayerId() {
+            return java.util.UUID.randomUUID().toString();
+        }
+
+        @JavascriptInterface
+        public String networkStatus(boolean host) {
+            if (host) {
+                String ip = LocalServer.detectLocalIp();
+                return "127.0.0.1".equals(ip)
+                    ? "آدرس شبکه پیدا نشد؛ هات‌اسپات را در تنظیمات بررسی کنید"
+                    : "آدرس شبکه موجود است؛ روشن بودن هات‌اسپات را در تنظیمات بررسی کنید";
+            }
+            try {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+                for (Network network : cm.getAllNetworks()) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+                        return "وای‌فای متصل است؛ در حال بررسی شبکهٔ میزبان";
+                }
+                return "وای‌فای متصل نیست";
+            } catch (Exception ignored) {
+                return "وضعیت وای‌فای قابل تشخیص نیست";
+            }
+        }
         @JavascriptInterface
         public void cut() {
             Vibrator v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
@@ -222,7 +250,7 @@ public class MainActivity extends Activity {
                     runOnUiThread(() -> {
                         discovering = false;
                         if (game != null) {
-                            game.evaluateJavascript("window.onRoomsFound && window.onRoomsFound(" + jsonResult + ")", null);
+                            game.evaluateJavascript("window.onRoomsFound && window.onRoomsFound(JSON.parse(" + JSONObject.quote(jsonResult).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029") + "))", null);
                         }
                     });
                 } catch (Exception e) {

@@ -4,6 +4,7 @@
     name="viewport"
     content="width=device-width, initial-scale=1, maximum-scale=1"
   /><title>حکم | میز زمرد</title>
+  <link rel="stylesheet" href="network.css">
   <style>
     * {
       box-sizing: border-box;
@@ -726,11 +727,12 @@
       </button>
       <span id="points"></span>
     </footer>
-    <span id="ead">EAD · Hokm V1.6</span>
+    <span id="ead">EAD · Hokm V1.7</span>
     <button hidden id="chatBtn" onclick="chat()">💬</button>
     <div id="notice" role="status"></div>
   </main>
   <div id="modal" role="dialog" aria-modal="true" hidden><div id="modal-box"></div></div>
+  <script src="ai/hokm-engine.js"></script>
   <script>
     window.addEventListener("error", (ev) => {
       const el = document.getElementById("notice");
@@ -776,9 +778,14 @@
       customTarget = (() => {
         try {
           const v = Number(localStorage.getItem("hokm_target"));
-          return Number.isFinite(v) && v >= 1 && v <= 21 ? v : 7;
-        } catch { return 7; }
+          return Hokm.validTarget(v) ? v : Hokm.maxTarget;
+        } catch { return Hokm.maxTarget; }
       })(),
+      botLevel = (() => {
+        try { const l = localStorage.getItem("hokm_level"); return Hokm.validLevel(l) ? l : "pro"; }
+        catch { return "pro"; }
+      })(),
+      publicTricks = [],
       timer = null,
       round = 0,
       msg = "",
@@ -786,7 +793,7 @@
       over = false,
       report = "";
 
-    const targetRounds = () => customTarget || 7;
+    const targetRounds = () => Hokm.validTarget(customTarget) ? customTarget : Hokm.maxTarget;
 
     function later(f, t) {
       clearTimeout(timer);
@@ -920,11 +927,11 @@
     }
     function saveTarget(val, inMenu = false) {
       const num = Number(String(val).replace(/[۰-۹]/g, (c) => "۰۱۲۳۴۵۶۷۸۹".indexOf(c)));
-      if (!Number.isFinite(num) || num < 1 || num > 21) {
-        toast("تعداد دست باید بین ۱ تا ۲۱ باشد");
+      if (!Hokm.validTarget(num)) {
+        toast("تعداد دست باید عددی صحیح بین ۱ تا ۷ باشد");
         return;
       }
-      customTarget = Math.round(num);
+      customTarget = num;
       try { localStorage.setItem("hokm_target", String(customTarget)); } catch {}
       toast("تعداد دست برای برد: " + n(customTarget));
       if (inMenu) menu();
@@ -933,7 +940,7 @@
       if (session) return roomMenu();
       if (stage === "home") return home();
       const cur = targetRounds();
-      const presets = [3, 5, 7, 10, 12];
+      const presets = Hokm.targets;
       popup(
         `<div class="logo">♛</div>` +
           `<h2>میز زمرد • حکم</h2>` +
@@ -1020,6 +1027,7 @@
       stage = "deal5";
       hands = [[], [], [], []];
       trick = [];
+      publicTricks = [];
       tricks = [0, 0];
       trump = -1;
       deck = buildDeck();
@@ -1049,13 +1057,7 @@
       give5();
     }
     function botChooseTrump(h) {
-      let bestK = 0, bestScore = -1;
-      for (let k = 0; k < 4; k++) {
-        const cards = h.filter((c) => s(c) === k);
-        const sc = cards.length * 10 + cards.reduce((a, c) => a + r(c), 0);
-        if (sc > bestScore) { bestScore = sc; bestK = k; }
-      }
-      return bestK;
+      return Hokm.chooseTrump(h, botLevel);
     }
     function pickTrump(k) {
       if (stage !== "trump") return;
@@ -1081,33 +1083,17 @@
       give8();
     }
     function legal() {
-      const h = hands[turn];
-      if (!trick.length) return h;
-      const lead = s(trick[0].c);
-      const a = h.filter((c) => s(c) === lead);
-      return a.length ? a : h;
+      return Hokm.legal(hands[turn], trick);
     }
     function strength(c) {
-      const lead = trick.length ? s(trick[0].c) : -1;
-      return r(c) + (s(c) === trump ? 30 : s(c) === lead ? 15 : 0);
+      return Hokm.power(c, trick.length ? s(trick[0].c) : -1, trump);
     }
     function best() {
-      return trick.reduce((a, b) => (strength(a.c) > strength(b.c) ? a : b));
+      return Hokm.winner(trick, trump);
     }
     function bot() {
-      const a = legal().slice().sort((x, y) => r(x) - r(y));
-      if (!trick.length) {
-        return (
-          a.find((c) => r(c) === 12 && s(c) !== trump) ??
-          a.find((c) => s(c) !== trump) ??
-          a[0]
-        );
-      }
-      const w = best();
-      const wins = a.filter((c) => strength(c) > strength(w.c));
-      if (w.p % 2 === turn % 2) return a[0];
-      if (wins.length) return trick.length === 3 ? wins[0] : wins.at(-1);
-      return a[0];
+      return Hokm.choose({player: turn, hand: hands[turn], history: publicTricks, trick,
+        trump, tricks, hakem, rounds, target: targetRounds()}, botLevel);
     }
     function playTurn() {
       msg = turn
@@ -1144,6 +1130,7 @@
           finish();
           return;
         }
+        publicTricks.push(trick);
         trick = [];
         stage = "play";
         playTurn();
@@ -1330,5 +1317,6 @@
       handleBack();
     };
   </script>
+  <script src="profile.js"></script>
   <script src="online.js"></script>
 </html>
