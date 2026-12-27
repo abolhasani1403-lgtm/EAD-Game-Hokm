@@ -65,7 +65,7 @@ if [ -n "$EXPECTED_VERSION_CODE" ] && [ "$VCODE" -lt "$EXPECTED_VERSION_CODE" ];
   fail "versionCode=$VCODE کمتر از حداقل مجاز $EXPECTED_VERSION_CODE است (مایکت به‌روزرسانی را نمی‌پذیرد)."
 fi
 
-if ! "$AAPT" dump xmltree --file AndroidManifest.xml "$APK" > /tmp/apk-manifest.txt; then
+if ! { "$AAPT" dump xmltree "$APK" AndroidManifest.xml || "$BUILD_TOOLS_DIR/aapt2" dump xmltree --file AndroidManifest.xml "$APK"; } > /tmp/apk-manifest.txt 2>/dev/null; then
   fail "خواندن مانیفست از APK با aapt ناموفق بود."
 fi
 if grep -q 'application-debuggable' <<< "$BADGE"; then
