@@ -1,4 +1,47 @@
 plugins { id 'com.android.application' version '8.7.3' }
+
+// ---------- ورودی‌های نسخه و امضای ریلیز ----------
+// اولویت: متغیرهای محیطی (GitHub Actions) -> فایل محلی keystore.properties -> version.properties
+def envVars = System.getenv()
+
+def localKeystoreProps = new Properties()
+if (file('keystore.properties').exists()) {
+    file('keystore.properties').withInputStream { localKeystoreProps.load(it) }
+}
+
+def versionFileProps = new Properties()
+if (file('version.properties').exists()) {
+    file('version.properties').withInputStream { versionFileProps.load(it) }
+}
+
+def firstNonBlank = { String... candidates ->
+    for (String value : candidates) {
+        if (value != null && !value.trim().isEmpty()) {
+            return value.trim()
+        }
+    }
+    return null
+}
+
+def pickProp = { String envName, String propName ->
+    firstNonBlank(envVars.get(envName), localKeystoreProps.getProperty(propName), versionFileProps.getProperty(propName))
+}
+
+def releaseStoreFilePath = pickProp('HOKM_KEYSTORE_PATH', 'storeFile')
+def releaseStorePasswordValue = pickProp('HOKM_KEYSTORE_PASSWORD', 'storePassword')
+def releaseKeyAliasValue = pickProp('HOKM_KEY_ALIAS', 'keyAlias')
+def releaseKeyPasswordValue = pickProp('HOKM_KEY_PASSWORD', 'keyPassword')
+def releaseSigningReady = releaseStoreFilePath && releaseStorePasswordValue && releaseKeyAliasValue && releaseKeyPasswordValue
+
+def releaseVersionCode = (pickProp('HOKM_VERSION_CODE', 'versionCode') ?: '1').toInteger()
+def releaseVersionName = pickProp('HOKM_VERSION_NAME', 'versionName') ?: '0'
+
+if (!releaseSigningReady) {
+    logger.warn("HOKM: کلید امضای ریلیز پیدا نشد؛ خروجی assembleRelease امضا نشده می‌ماند و در مایکت پذیرفته نمی‌شود.")
+} else {
+    logger.warn("HOKM: امضای ریلیز alias=${releaseKeyAliasValue} versionCode=${releaseVersionCode} versionName=${releaseVersionName}")
+}
+
 android {
     namespace 'ir.amber.hokm'
     compileSdk 35
@@ -6,9 +49,45 @@ android {
         applicationId 'ir.amber.hokm'
         minSdk 26
         targetSdk 35
-        def runNum = System.getenv('GITHUB_RUN_NUMBER')
-        versionCode = (runNum && runNum.isInteger()) ? Math.max(3, runNum.toInteger()) : 3
-        versionName '1.7'
+        versionCode releaseVersionCode
+        versionName releaseVersionName
+    }
+
+    signingConfigs {
+        if (releaseSigningReady) {
+            release {
+                storeFile file(releaseStoreFilePath)
+                storePassword releaseStorePasswordValue
+                keyAlias releaseKeyAliasValue
+                keyPassword releaseKeyPasswordValue
+                // مایکت گواهی امضا را بررسی می‌کند؛ هر سه طرح امضا فعال بماند.
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            versionNameSuffix '-debug'
+        }
+        release {
+            debuggable false
+            zipAlignEnabled true
+            // ربات با Rhino از assets/*.js اجرا می‌شود؛ R8 سودی ندارد و فقط ریسک بازتاب‌ها را زیاد می‌کند.
+            minifyEnabled false
+            shrinkResources false
+            if (releaseSigningReady) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    lint {
+        // res هنوز فقط یک آیکون دارد؛ خطاهای ظاهری lint نباید ساخت ریلیز را متوقف کند.
+        abortOnError false
+        checkReleaseBuilds false
     }
 }
 

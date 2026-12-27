@@ -1,0 +1,221 @@
+name: Myket Release
+
+# خروجی: APK ریلیزِ امضاشده با کلید اختصاصی، آمادهٔ بارگذاری در مایکت.
+# اجرا: ۱) با ساخت تگ v1.7.0  ۲) یا دستی (Run workflow) و در صورت تمایل ارسال خودکار به پنل مایکت.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish_to_myket:
+        description: 'ارسال خودکار APK به پنل مایکت با API (نیازمند MYKET_ACCESS_TOKEN)'
+        type: boolean
+        required: false
+        default: false
+      manual_publish:
+        description: 'انتشار دستی پس از تأیید (isManualPublish)'
+        type: boolean
+        required: false
+        default: true
+      staged_rollout_percent:
+        description: 'درصد انتشار تدریجی در مایکت'
+        type: choice
+        required: false
+        default: '100'
+        options: ['10', '25', '50', '100']
+      release_notes_fa:
+        description: 'توضیحات نسخه (فارسی) برای پنل مایکت — اگر خالی بماند متن پیش‌فرض ثبت می‌شود'
+        type: string
+        required: false
+        default: ''
+
+concurrency:
+  group: myket-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # ساخت GitHub Release و بارگذاری فایل
+
+env:
+  APPLICATION_ID: ir.amber.hokm
+  MIN_TARGET_SDK: 34          # الزام مایکت از ۱ آبان ۱۴۰۵
+  BUILD_TOOLS_VERSION: 35.0.0
+
+jobs:
+  release:
+    name: Build signed release APK
+    runs-on: ubuntu-latest
+    outputs:
+      version_code: ${{ steps.verify.outputs.version_code }}
+      version_name: ${{ steps.verify.outputs.version_name }}
+      apk_path: ${{ steps.verify.outputs.apk_path }}
+      apk_sha256: ${{ steps.verify.outputs.apk_sha256 }}
+      signer_dn: ${{ steps.verify.outputs.signer_dn }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then SDKMANAGER="$(command -v sdkmanager)"; fi
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" 'platforms;android-35' "build-tools;${BUILD_TOOLS_VERSION}"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Restore release keystore from secret
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MYKET_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ]; then
+            echo "::error::ساخت MYKET_KEYSTORE_BASE64 تنظیم نشده است. راهنما: docs/myket-release.md"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/signing"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/signing/release.keystore"
+          chmod 600 "$RUNNER_TEMP/signing/release.keystore"
+          if [ ! -s "$RUNNER_TEMP/signing/release.keystore" ]; then
+            echo "::error::فایل keystore خالی است؛ مقدار secret را دوباره بررسی کنید."
+            exit 1
+          fi
+          echo "HOKM_KEYSTORE_PATH=$RUNNER_TEMP/signing/release.keystore" >> "$GITHUB_ENV"
+
+      - name: Resolve version from version.properties
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VC="$(sed -n 's/^versionCode=//p' version.properties | head -1 | tr -d '[:space:]')"
+          VN="$(sed -n 's/^versionName=//p' version.properties | head -1 | tr -d '[:space:]')"
+          if [ -z "$VC" ] || [ -z "$VN" ]; then
+            echo "::error::version.properties باید شامل versionCode و versionName باشد."
+            exit 1
+          fi
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG_VN="${GITHUB_REF_NAME#v}"
+            if [ "$TAG_VN" != "$VN" ]; then
+              echo "::error::تگ $GITHUB_REF_NAME با versionName=$VN در version.properties هم‌خوان نیست. اول فایل را به‌روز کنید و دوباره تگ بزنید."
+              exit 1
+            fi
+          fi
+          echo "resolved versionCode=$VC versionName=$VN"
+          echo "version_code=$VC" >> "$GITHUB_OUTPUT"
+          echo "version_name=$VN" >> "$GITHUB_OUTPUT"
+
+      - name: Build release APK (and AAB for other stores)
+        shell: bash
+        env:
+          HOKM_KEYSTORE_PASSWORD: ${{ secrets.MYKET_KEYSTORE_PASSWORD }}
+          HOKM_KEY_ALIAS: ${{ secrets.MYKET_KEY_ALIAS }}
+          HOKM_KEY_PASSWORD: ${{ secrets.MYKET_KEY_PASSWORD }}
+          HOKM_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          HOKM_VERSION_NAME: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          gradle assembleRelease bundleRelease --no-daemon --stacktrace
+
+      - name: Verify APK for Myket requirements
+        id: verify
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x tools/verify-release-apk.sh
+          APK="$(find build/outputs/apk/release -name '*.apk' -type f | head -1)"
+          if [ -z "$APK" ]; then echo "::error::هیچ APK ریلیزی در build/outputs/apk/release ساخته نشد."; exit 1; fi
+          echo "checking $APK"
+          EXPECTED_PACKAGE="$APPLICATION_ID" MIN_TARGET_SDK="$MIN_TARGET_SDK" \
+            tools/verify-release-apk.sh "$APK"
+
+      - name: Package artifacts with store-friendly names
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT=dist
+          mkdir -p "$OUT"
+          SRC_APK="$(find build/outputs/apk/release -name '*.apk' -type f | head -1)"
+          SRC_AAB="$(find build/outputs/bundle/release -name '*.aab' -type f | head -1)"
+          V="${{ steps.verify.outputs.version_name }}"
+          C="${{ steps.verify.outputs.version_code }}"
+          DEST_APK="$OUT/Hokm-myket-v$V-$C.apk"
+          DEST_AAB="$OUT/Hokm-v$V-$C.aab"
+          cp "$SRC_APK" "$DEST_APK"
+          if [ -n "$SRC_AAB" ]; then cp "$SRC_AAB" "$DEST_AAB"; fi
+          (cd "$OUT" && sha256sum ./*.apk > SHA256SUMS.txt)
+          if [ -n "$SRC_AAB" ]; then (cd "$OUT" && sha256sum ./*.aab >> SHA256SUMS.txt); fi
+          echo "apk=$DEST_APK" >> "$GITHUB_OUTPUT"
+          echo "aab=$DEST_AAB" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hokm-Myket-Release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Write release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "## حکم ${GITHUB_REF_NAME}"
+            echo
+            echo "- versionCode: \`${{ steps.verify.outputs.version_code }}\`"
+            echo "- نسخهٔ مایکت: \`ir.amber.hokm\`"
+            echo "- signer: \`${{ steps.verify.outputs.signer_dn }}\`"
+            echo "- SHA-256 فایل APK: \`${{ steps.verify.outputs.apk_sha256 }}\`"
+            echo
+            echo '```'
+            git tag -l --format='%(contents)' "$GITHUB_REF_NAME"
+            echo '```'
+          } > RELEASE_BODY.md
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" \
+              --title "Hokm $GITHUB_REF_NAME (Myket release)" \
+              --notes-file RELEASE_BODY.md \
+              "${{ steps.pack.outputs.apk }}" "${{ steps.pack.outputs.aab }}" dist/SHA256SUMS.txt
+          else
+            gh release upload "$GITHUB_REF_NAME" --clobber \
+              "${{ steps.pack.outputs.apk }}" "${{ steps.pack.outputs.aab }}" dist/SHA256SUMS.txt
+          fi
+
+      - name: Upload to Myket (developer API)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_to_myket }}
+        shell: bash
+        env:
+          MYKET_ACCESS_TOKEN: ${{ secrets.MYKET_ACCESS_TOKEN }}
+          PACKAGE_NAME: ${{ env.APPLICATION_ID }}
+          RELEASE_NOTES_FA: ${{ inputs.release_notes_fa }}
+          STAGED_ROLLOUT_PERCENT: ${{ inputs.staged_rollout_percent }}
+          MANUAL_PUBLISH: ${{ inputs.manual_publish }}
+          APK_PATH: ${{ steps.pack.outputs.apk }}
+          VERSION_NAME: ${{ steps.verify.outputs.version_name }}
+          VERSION_CODE: ${{ steps.verify.outputs.version_code }}
+        run: bash tools/publish-myket.sh
